@@ -8,7 +8,7 @@ internal static class LyricPlacement
 {
 	internal static readonly Color TextColor = new Color(247f / 255f, 225f / 255f, 215f / 255f, 1f);
 
-	internal static IEnumerable<Vector3> Candidates(Camera camera, MusicSettings settings, int serial)
+	internal static IEnumerable<Vector3> Candidates(Camera camera, MusicSettings settings, int serial, bool allowOpposite = true)
 	{
 		float num = Mathf.Atan(Mathf.Tan(camera.fieldOfView * (MathF.PI / 180f) * 0.5f) * camera.aspect) * 57.29578f;
 		float num2 = Mathf.Min(settings.Spread.Value, Mathf.Max(0f, num - 8f));
@@ -20,8 +20,9 @@ internal static class LyricPlacement
 			(0f - num3) * num2 * 0.8f,
 			(0f - num3) * num2 * 0.55f
 		};
-		foreach (float num4 in array)
+		for (int index = 0; index < (allowOpposite ? array.Length : 2); index++)
 		{
+			float num4 = array[index];
 			float num5 = Random.Range(3f, 13f);
 			Vector3 val = ((Component)camera).transform.position + ((Component)camera).transform.rotation * Quaternion.Euler(0f - num5, num4, 0f) * Vector3.forward * settings.Distance.Value;
 			if (settings.AboveGround.Value)
@@ -48,14 +49,23 @@ internal static class LyricPlacement
 		return point;
 	}
 
+	internal static Vector3 Viewer(Camera camera)
+	{
+		var player = Character.localCharacter;
+		if (player != null && player.refs?.ragdoll is { } ragdoll &&
+			ragdoll.partDict.TryGetValue(BodypartType.Head, out var head) && head != null)
+			return head.transform.position;
+		return camera.transform.position;
+	}
+
 	internal static Quaternion Face(Vector3 point, Camera camera)
 	{
-		Vector3 val = point - ((Component)camera).transform.position;
+		Vector3 val = point - Viewer(camera);
 		if (!(val.sqrMagnitude > 1E-06f))
 		{
 			return ((Component)camera).transform.rotation;
 		}
-		return Quaternion.LookRotation(val, ((Component)camera).transform.up);
+		return Quaternion.LookRotation(val, camera.transform.up);
 	}
 
 	static LyricPlacement()

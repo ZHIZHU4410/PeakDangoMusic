@@ -218,10 +218,10 @@ internal sealed class FoliaView : IDisposable
 		{
 			anchor = camera.ViewportToWorldPoint(viewport);
 		}
-		if (!shot.HasValue && settings.Smart.Value)
+		if (!shot.HasValue && !settings.Follow.Value && settings.Smart.Value)
 		{
 			Vector3 val = camera.WorldToViewportPoint(anchor);
-			if (val.z < 1f || val.x < 0.03f || val.x > 0.97f || val.y < 0.08f || val.y > 0.95f)
+			if (val.z <= camera.nearClipPlane || val.x < 0f || val.x > 1f || val.y < 0f || val.y > 1f)
 			{
 				Place(camera);
 			}
@@ -229,15 +229,12 @@ internal sealed class FoliaView : IDisposable
 		if (!shot.HasValue) anchor = LyricPlacement.KeepDistance(anchor, camera, settings);
 		Vector3 positionAnchor = shot?.Position ?? anchor;
 		root.transform.position = positionAnchor + LyricWeather.Drift(0.26f * settings.FoliaSize.Value);
-		root.transform.rotation = settings.FacePlayer.Value ? LyricPlacement.Face(positionAnchor, camera) :
+		root.transform.rotation = settings.FacePlayer.Value ? LyricPlacement.Face(root.transform.position, camera) :
 			(shot?.Orientation ?? orientation);
 		float num3 = Mathf.Clamp(settings.Distance.Value * 0.65f * settings.FoliaSize.Value, 1.5f, 18f) / 960f;
 		var stageBounds = new Bounds(Vector3.zero, new Vector3(960f, 540f, 0f));
 		root.transform.localScale = Vector3.one * num3;
-		var fitted = LyricLayout.KeepInFrame(camera, root.transform, stageBounds, num3, 0.5f);
-		if (settings.AllowWalls.Value || !Physics.Linecast(camera.transform.position, fitted,
-			PlayerPerspective.TerrainMask, QueryTriggerInteraction.Ignore))
-			root.transform.position = fitted;
+		LyricLayout.KeepInFrame(camera, root.transform, stageBounds, num3, 0.5f, settings);
 		var stageBottom = camera.WorldToScreenPoint(root.transform.TransformPoint(Vector3.down * 270f));
 		worldTranslationAnchor = new Vector2(stageBottom.x, Mathf.Min(Screen.height * 0.82f, Screen.height - stageBottom.y));
 		canvas.worldCamera = camera;
@@ -249,7 +246,7 @@ internal sealed class FoliaView : IDisposable
 			val2.SetInt("unity_GUIZTestMode", (settings.AllowWalls.Value && !settings.BehindPlayer.Value) ? 8 : 4);
 		}
 		bool active = shot?.IsVisible(camera, settings) ??
-			(settings.AllowWalls.Value || !Physics.Linecast(camera.transform.position, positionAnchor,
+			(settings.AllowWalls.Value || !Physics.Linecast(camera.transform.position, root.transform.position,
 				PlayerPerspective.TerrainMask, QueryTriggerInteraction.Ignore));
 		root.SetActive(active);
 		if (active)

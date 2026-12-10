@@ -26,6 +26,7 @@ internal sealed class WorldLyrics : IDisposable
 
 		internal LyricAnimation Animation;
 		internal Bounds LayoutBounds;
+		internal int PlacementSide = -1;
 
 		internal TMP_MeshInfo[] Original;
 
@@ -358,7 +359,9 @@ internal sealed class WorldLyrics : IDisposable
 		entry.Root.transform.SetParent(root.transform, false);
 		entry.Main = Text(entry.Root, "Original", raw.Text, settings.WorldFontSize);
 		entry.Translation = Text(entry.Root, "Translation", translation, settings.WorldFontSize * 0.72f);
-		float width = Mathf.Min(settings.Distance.Value * 0.6f, 6.5f);
+		float viewportWidth = camera.orthographic ? camera.orthographicSize * 2f * camera.aspect :
+			2f * settings.Distance.Value * Mathf.Tan(camera.fieldOfView * Mathf.Deg2Rad * 0.5f) * camera.aspect;
+		float width = Mathf.Min(Mathf.Min(settings.Distance.Value * 0.6f, 6.5f), viewportWidth * 0.32f);
 		LyricLayout.MeasureText(entry.Main, width);
 		if (!string.IsNullOrWhiteSpace(translation))
 			LyricLayout.MeasureText(entry.Translation, width);
@@ -438,7 +441,9 @@ internal sealed class WorldLyrics : IDisposable
 
 	private bool Place(Entry e, Camera camera)
 	{
-		IEnumerable<Vector3> enumerable = LyricPlacement.Candidates(camera, settings, serial++);
+		bool firstPlacement = e.PlacementSide < 0;
+		int side = firstPlacement ? (serial++ & 1) : e.PlacementSide;
+		IEnumerable<Vector3> enumerable = LyricPlacement.Candidates(camera, settings, side, firstPlacement);
 		Bounds textBounds = ((TMP_Text)e.Main).textBounds;
 		float num = Mathf.Clamp(textBounds.size.x, 0.4f, 6.5f);
 		textBounds = ((TMP_Text)e.Main).textBounds;
@@ -456,6 +461,7 @@ internal sealed class WorldLyrics : IDisposable
 				e.Root.transform.rotation = e.Orientation;
 				e.Anchor = val2;
 				e.Viewport = item;
+				e.PlacementSide = item.x == 0.5f ? side : item.x < 0.5f ? 0 : 1;
 				e.Root.SetActive(true);
 				return true;
 			}
@@ -465,22 +471,8 @@ internal sealed class WorldLyrics : IDisposable
 
 	private static bool NearEdge(Entry e, Camera camera)
 	{
-		Vector3 val = camera.WorldToViewportPoint(e.Root.transform.position);
-		if (val.z < 1f || val.x < 0.28f || val.x > 0.72f || val.y < 0.32f || val.y > 0.82f)
-		{
-			return true;
-		}
-		Bounds bounds = e.Main.renderer.bounds;
-		Vector3[] array = new Vector3[2] { bounds.min, bounds.max };
-		foreach (Vector3 val2 in array)
-		{
-			Vector3 val3 = camera.WorldToViewportPoint(val2);
-			if (val3.x < 0.025f || val3.x > 0.975f || val3.y < 0.1f || val3.y > 0.97f)
-			{
-				return true;
-			}
-		}
-		return false;
+		Vector3 point = camera.WorldToViewportPoint(e.Anchor);
+		return point.z <= camera.nearClipPlane || point.x < 0f || point.x > 1f || point.y < 0f || point.y > 1f;
 	}
 
 	private void Retire()
@@ -554,16 +546,13 @@ internal sealed class WorldLyrics : IDisposable
 				}
 				if (!shot.HasValue) entry.Anchor = LyricPlacement.KeepDistance(entry.Anchor, camera, settings);
 				Vector3 positionAnchor = shot?.Position ?? entry.Anchor;
-				entry.Root.transform.rotation = settings.FacePlayer.Value ? LyricPlacement.Face(positionAnchor, camera) :
-					(shot?.Orientation ?? entry.Orientation);
 				entry.Root.transform.position = positionAnchor + ((Component)camera).transform.up * num6 +
 					LyricWeather.Drift(0.22f * settings.FontSize.Value, entry.Born);
+				entry.Root.transform.rotation = settings.FacePlayer.Value ? LyricPlacement.Face(entry.Root.transform.position, camera) :
+					(shot?.Orientation ?? entry.Orientation);
 				entry.Root.transform.localScale = Vector3.one * num5;
-				var fitted = LyricLayout.KeepInFrame(camera, entry.Root.transform, entry.LayoutBounds, num5,
-					LyricLayout.Progress(position, cachedLine.StartMs, cachedEnd));
-				if (fitted != entry.Root.transform.position && (settings.AllowWalls.Value ||
-					!Physics.Linecast(camera.transform.position, fitted, PlayerPerspective.TerrainMask, QueryTriggerInteraction.Ignore)))
-					entry.Root.transform.position = fitted;
+				LyricLayout.KeepInFrame(camera, entry.Root.transform, entry.LayoutBounds, num5,
+					LyricLayout.Progress(position, cachedLine.StartMs, cachedEnd), settings);
 				if (entry.Appearance != appearance)
 				{
 					foreach (Material material in entry.MainMaterials)

@@ -30,6 +30,7 @@ internal sealed class LegacyWorldLyrics : IDisposable
 
 	private Vector3 viewport;
 	private Vector3 worldAnchor;
+	private int placementSide = -1;
 
 	private Quaternion orientation;
 
@@ -190,6 +191,7 @@ internal sealed class LegacyWorldLyrics : IDisposable
 			animation = new LyricAnimation(lyricsLine, (tokens == null) ? end : (lyricsLine.StartMs + lyricsLine.DurationMs), tokens != null, mode != 1);
 			lastPaint = "";
 			paintAt = 0f;
+			placementSide = -1;
 			if (!shot.HasValue) Place(camera);
 		}
 		else if (leavingCinematic)
@@ -198,8 +200,8 @@ internal sealed class LegacyWorldLyrics : IDisposable
 		}
 		else if (!shot.HasValue && mode != 2 && !settings.Follow.Value && settings.Smart.Value && Time.unscaledTime >= repositionAt)
 		{
-			Vector3 val = camera.WorldToViewportPoint(root.transform.position);
-			if (val.z < 1f || val.x < 0.28f || val.x > 0.72f || val.y < 0.32f || val.y > 0.82f)
+			Vector3 val = camera.WorldToViewportPoint(worldAnchor);
+			if (val.z <= camera.nearClipPlane || val.x < 0f || val.x > 1f || val.y < 0f || val.y > 1f)
 			{
 				Place(camera);
 			}
@@ -245,11 +247,8 @@ internal sealed class LegacyWorldLyrics : IDisposable
 			layout.Encapsulate(translated);
 		}
 		root.transform.localScale = Vector3.one;
-		Vector3 fitted = LyricLayout.KeepInFrame(camera, root.transform, layout, 1f,
-			LyricLayout.Progress(num2, line.StartMs, end));
-		if (settings.AllowWalls.Value || !Physics.Linecast(camera.transform.position, fitted,
-			PlayerPerspective.TerrainMask, QueryTriggerInteraction.Ignore))
-			root.transform.position = fitted;
+		LyricLayout.KeepInFrame(camera, root.transform, layout, 1f,
+			LyricLayout.Progress(num2, line.StartMs, end), settings);
 		var weather = LyricWeatherGraphic.Prepare(weatherGraphic, original.transform, false, 1f);
 		if (weather != null)
 		{
@@ -301,7 +300,9 @@ internal sealed class LegacyWorldLyrics : IDisposable
 			return;
 		}
 		int mask = LayerMask.GetMask(new string[2] { "Map", "Terrain" });
-		foreach (Vector3 item in LyricPlacement.Candidates(camera, settings, serial++))
+		bool firstPlacement = placementSide < 0;
+		int side = firstPlacement ? (serial++ & 1) : placementSide;
+		foreach (Vector3 item in LyricPlacement.Candidates(camera, settings, side, firstPlacement))
 		{
 			Vector3 val = camera.ViewportToWorldPoint(item);
 			if (settings.AllowWalls.Value || !Physics.Linecast(((Component)camera).transform.position, val, mask, (QueryTriggerInteraction)1))
@@ -312,11 +313,12 @@ internal sealed class LegacyWorldLyrics : IDisposable
 				root.SetActive(true);
 				viewport = item;
 				worldAnchor = val;
+				placementSide = item.x == 0.5f ? side : item.x < 0.5f ? 0 : 1;
 				repositionAt = Time.unscaledTime + 0.08f;
 				return;
 			}
 		}
-		root.SetActive(false);
+		if (firstPlacement) root.SetActive(false);
 		repositionAt = Time.unscaledTime + 0.8f;
 	}
 
