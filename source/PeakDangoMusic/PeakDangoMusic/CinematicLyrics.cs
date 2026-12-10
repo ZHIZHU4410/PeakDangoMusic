@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using DangoMusic.Core;
 using UnityEngine;
 
@@ -14,6 +15,8 @@ internal sealed class CinematicLyrics : IDisposable
     }
 
     private readonly record struct Caption(string Original, string Translation);
+    private readonly record struct CaptionLayout(GUIContent Original, GUIContent? Translation, int OriginalSize,
+        int TranslationSize, float OriginalHeight, float TranslationHeight, float Gap);
     private const float EnterDuration = 0.56f;
     private const float ExitDuration = 0.36f;
     private readonly MusicSettings settings;
@@ -28,10 +31,15 @@ internal sealed class CinematicLyrics : IDisposable
     private float subtitleChanged;
     private Caption caption = new("", "");
     private Caption previous = new("", "");
+    private float captionProgress;
+    private float previousProgress;
     private LyricsLine? lastLine;
     private Font? font;
     private GUIStyle? primary;
     private GUIStyle? secondary;
+    private readonly Dictionary<Caption, CaptionLayout> layouts = new();
+    private Vector2 layoutSize;
+    private bool layoutTranslation;
 
     internal CinematicLyrics(MusicSettings settings) => this.settings = settings;
 
@@ -105,6 +113,7 @@ internal sealed class CinematicLyrics : IDisposable
     {
         if (!opening) return;
         LyricsLine? line = null;
+        float progress = 0f;
         if (state?.PositionAt(time) is long timeMs)
         {
             long position = Math.Clamp(timeMs + settings.Offset.Value, 0L, state.DurationMs);
@@ -115,13 +124,24 @@ internal sealed class CinematicLyrics : IDisposable
                 var item = timeline.Lines[index];
                 long end = index + 1 < timeline.Lines.Count ? timeline.Lines[index + 1].StartMs :
                     Math.Min(state.DurationMs, item.StartMs + Math.Max(item.DurationMs, 5000L));
-                if (position < end) line = item;
+                if (position < end)
+                {
+                    line = item;
+                    progress = LyricLayout.Progress(position, item.StartMs, end);
+                }
             }
         }
-        if (ReferenceEquals(line, lastLine)) return;
+        if (ReferenceEquals(line, lastLine))
+        {
+            captionProgress = progress;
+            return;
+        }
         lastLine = line;
         previous = caption;
+        previousProgress = captionProgress;
+        captionProgress = progress;
         caption = line == null ? new Caption("", "") : new Caption(line.Text, line.Translation);
+        layouts.Clear();
         subtitleChanged = Time.unscaledTime;
     }
 
@@ -155,8 +175,8 @@ internal sealed class CinematicLyrics : IDisposable
             GUI.BeginGroup(bottom);
             try
             {
-                DrawCaption(previous, height, captionOffset, subtitleOpacity * (1f - lineBlend));
-                DrawCaption(caption, height, captionOffset, subtitleOpacity * lineBlend);
+                DrawCaption(previous, height, captionOffset, subtitleOpacity * (1f - lineBlend), previousProgress);
+                DrawCaption(caption, height, captionOffset, subtitleOpacity * lineBlend, captionProgress);
             }
             finally { GUI.EndGroup(); }
         }
@@ -170,38 +190,55 @@ internal sealed class CinematicLyrics : IDisposable
         }
     }
 
-    private void DrawCaption(Caption value, float height, float offset, float alpha)
+    private void DrawCaption(Caption value, float height, float offset, float alpha, float progress)
     {
         if (alpha <= 0.01f || string.IsNullOrWhiteSpace(value.Original)) return;
-        if (font == null) font = Font.CreateDynamicFontFromOSFont(new[] { "Microsoft YaHei", "Malgun Gothic", "Arial" }, 30);
-        primary ??= new GUIStyle { font = font, alignment = TextAnchor.MiddleCenter, wordWrap = true };
-        secondary ??= new GUIStyle(primary);
         GUI.color = new Color(1f, 1f, 1f, alpha);
-
-        bool translationRow = settings.Translation.Value;
-        float width = Screen.width * 0.86f;
-        float bodyHeight = height * (translationRow ? 0.53f : 0.8f);
-        float translationHeight = height * 0.28f;
-        var original = new GUIContent(value.Original);
-        primary.fontSize = Mathf.RoundToInt(Mathf.Clamp(Screen.height * 0.027f, 15f, 42f));
-        Fit(primary, original, width, bodyHeight);
-        primary.normal.textColor = Color.white;
+        float width = Screen.width * 0.9f;
+        var layout = LayoutCaption(value, width, height);
+        primary!.fontSize = layout.OriginalSize;
         float x = (Screen.width - width) * 0.5f;
-        float top = offset + height * (translationRow ? 0.08f : 0.1f);
-        GUI.Label(new Rect(x, top, width, bodyHeight), original, primary);
-        if (translationRow && !string.IsNullOrWhiteSpace(value.Translation))
+        float spare = height - layout.OriginalHeight - layout.TranslationHeight - layout.Gap;
+        float top = offset + (spare >= 0f ? spare * 0.5f : spare * progress);
+        GUI.Label(new Rect(x, top, width, layout.OriginalHeight), layout.Original, primary);
+        if (layout.Translation != null)
         {
-            var translation = new GUIContent(value.Translation);
-            secondary.fontSize = Mathf.Max(11, Mathf.RoundToInt(primary.fontSize * 0.72f));
-            Fit(secondary, translation, width, translationHeight);
-            secondary.normal.textColor = new Color(0.87f, 0.91f, 0.98f);
-            GUI.Label(new Rect(x, top + bodyHeight, width, translationHeight), translation, secondary);
+            secondary!.fontSize = layout.TranslationSize;
+            GUI.color = new Color(1f, 1f, 1f, alpha * settings.TranslationOpacity.Value);
+            GUI.Label(new Rect(x, top + layout.OriginalHeight + layout.Gap, width, layout.TranslationHeight),
+                layout.Translation, secondary);
         }
     }
 
-    private static void Fit(GUIStyle style, GUIContent content, float width, float height)
+    private CaptionLayout LayoutCaption(Caption value, float width, float height)
     {
-        while (style.fontSize > 11 && style.CalcHeight(content, width) > height) style.fontSize--;
+        if (font == null) font = Font.CreateDynamicFontFromOSFont(new[] { "Microsoft YaHei", "Malgun Gothic", "Arial" }, 30);
+        if (primary == null)
+        {
+            primary = new GUIStyle { font = font, alignment = TextAnchor.MiddleCenter, wordWrap = true };
+            primary.normal.textColor = Color.white;
+            secondary = new GUIStyle(primary);
+            secondary.normal.textColor = new Color(0.87f, 0.91f, 0.98f);
+        }
+        if (layoutSize != new Vector2(width, height) || layoutTranslation != settings.Translation.Value)
+        {
+            layouts.Clear();
+            layoutSize = new Vector2(width, height);
+            layoutTranslation = settings.Translation.Value;
+        }
+        if (layouts.TryGetValue(value, out var cached)) return cached;
+
+        var original = new GUIContent(value.Original);
+        var translation = layoutTranslation && !string.IsNullOrWhiteSpace(value.Translation)
+            ? new GUIContent(value.Translation) : null;
+        float gap = translation != null ? Mathf.Max(2f, height * 0.05f) : 0f;
+        int originalSize = Mathf.RoundToInt(Mathf.Clamp(height * 0.216f, 15f, 42f));
+        primary.fontSize = originalSize;
+        secondary!.fontSize = Mathf.Max(1, Mathf.RoundToInt(originalSize * 0.76f));
+        var layout = new CaptionLayout(original, translation, originalSize, secondary.fontSize,
+            primary.CalcHeight(original, width), translation == null ? 0f : secondary.CalcHeight(translation, width), gap);
+        layouts[value] = layout;
+        return layout;
     }
 
     public void Dispose()

@@ -18,6 +18,17 @@ using(var api=new GdMusicApi(new Fake(_=>"{\"url\":\"file:///private\"}")))
     try{await api.Resolve(new("x","","","","","netease"),320,CancellationToken.None);throw new Exception("Accepted local playback URL");}
     catch(InvalidOperationException){checks++;}
 }
+var lyricsGate = new TaskCompletionSource<string>();
+using (var api = new GdMusicApi(new DelayedLyrics(lyricsGate.Task)))
+{
+    var result = await api.Resolve(new("123", "", "", "", "", "joox"), 320, CancellationToken.None,
+        deferLyrics: true).WaitAsync(TimeSpan.FromSeconds(2));
+    Check(result.Url == "https://example.org/audio.mp3" && result.PendingLyrics is { IsCompleted: false },
+        "Slow lyric metadata does not block audio resolution");
+    lyricsGate.SetResult("{\"lrc\":{\"lyric\":\"[00:01]原文\"},\"trans\":\"[00:01.20]译文\"}");
+    var lyrics = await result.PendingLyrics!;
+    Check(lyrics.Lines.Single().Translation == "译文", "Deferred lyrics accept provider aliases and timing drift");
+}
 using(var api=new GdMusicApi(new Fake(_=>"{\"detail\":\"unsupported\"}")))
 {
     try{await api.Search("spotify","x",1,CancellationToken.None);throw new Exception("Accepted unsupported response");}catch(InvalidDataException){checks++;}
@@ -56,4 +67,13 @@ sealed class Fake(Func<Uri,string> response):HttpMessageHandler
 {
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken ct)
     {ct.ThrowIfCancellationRequested();return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent(response(request.RequestUri!))});}
+}
+sealed class DelayedLyrics(Task<string> lyrics):HttpMessageHandler
+{
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+    {
+        string json = request.RequestUri!.Query.Contains("types=lyric")
+            ? await lyrics.WaitAsync(ct) : "{\"url\":\"https://example.org/audio.mp3\"}";
+        return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json) };
+    }
 }

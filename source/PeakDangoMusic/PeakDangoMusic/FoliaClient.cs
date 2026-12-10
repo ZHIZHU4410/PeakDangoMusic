@@ -36,7 +36,6 @@ internal sealed class FoliaClient : IDisposable
 
 		internal readonly bool Enabled;
 
-		internal readonly bool Translation;
 
 		internal readonly bool Split;
 
@@ -60,7 +59,6 @@ internal sealed class FoliaClient : IDisposable
 			State = state;
 			Mode = FoliaStyles.Resolve(settings.Style.Value, state.Key);
 			Enabled = settings.Enabled.Value;
-			Translation = settings.Translation.Value;
 			Split = settings.SplitLines.Value;
 			Background = settings.FoliaBackground.Value;
 			Software = settings.FoliaSoftware.Value;
@@ -433,7 +431,7 @@ internal sealed class FoliaClient : IDisposable
 					visible = (request.Enabled && num.HasValue && state.Timeline.Lines.Count > 0),
 					generation = state.LyricGeneration,
 					lines = lines,
-					translation = request.Translation,
+					translation = false, // PEAK renders the translation with its separate opacity control.
 					fontScale = request.FontScale,
 					intensity = request.Intensity,
 					primary = request.Primary,
@@ -477,7 +475,6 @@ internal sealed class FoliaClient : IDisposable
 				fullText = line.Text,
 				startTime = (double)line.StartMs / 1000.0,
 				endTime = (double)val / 1000.0,
-				translation = line.Translation,
 				words = source.Select((LyricsWord word) => new
 				{
 					text = word.Text,

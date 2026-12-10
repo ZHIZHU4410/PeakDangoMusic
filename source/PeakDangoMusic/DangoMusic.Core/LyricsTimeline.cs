@@ -22,25 +22,80 @@ public sealed class LyricsTimeline
     }
 
     /// <summary>
-    /// Builds a timeline from already timed lines, sorted by start. Translating lines are matched by
-    /// their own LRC timestamps; a zero line duration is filled from the next line start.
+    /// Builds a timeline from timed lines and fills zero durations from the next line start.
     /// </summary>
     public static LyricsTimeline FromLines(IEnumerable<LyricsLine> lines, string? translation = null)
     {
         var timed = lines.Where(line => line is not null).ToList();
         if (timed.Count == 0) return Empty;
-        var translated = ParseLrc(translation).GroupBy(l => l.StartMs)
-            .ToDictionary(g => g.Key, g => string.Join(" / ", g.Select(l => l.Text)));
         var sorted = timed.OrderBy(l => l.StartMs).ToArray();
         for (int i = 0; i < sorted.Length; i++)
         {
             var line = sorted[i];
             if (line.DurationMs == 0 && i + 1 < sorted.Length)
                 line = line with { DurationMs = sorted[i + 1].StartMs - line.StartMs };
-            if (translated.TryGetValue(line.StartMs, out var text)) line = line with { Translation = text };
             sorted[i] = line;
         }
-        return new(Array.AsReadOnly(sorted));
+        return new LyricsTimeline(Array.AsReadOnly(sorted)).WithTranslations(ParseTranslation(translation), replaceExact: true);
+    }
+
+    internal LyricsTimeline WithTranslations(IEnumerable<LyricsLine> translations, bool replaceExact = false)
+    {
+        if (Lines.Count == 0) return this;
+        var available = translations.Where(line => !string.IsNullOrWhiteSpace(line.Text))
+            .GroupBy(line => line.StartMs)
+            .Select(group => (Time: group.Key, Text: string.Join(" / ", group.Select(line => line.Text.Trim()).Distinct())))
+            .ToArray();
+        if (available.Length == 0) return this;
+        var lines = Lines.ToArray();
+        var exact = available.ToDictionary(item => item.Time, item => item.Text);
+        bool changed = false;
+        for (int i = 0; i < lines.Length; i++)
+        {
+            if ((!replaceExact && !string.IsNullOrWhiteSpace(lines[i].Translation)) ||
+                !exact.TryGetValue(lines[i].StartMs, out var text))
+                continue;
+            lines[i] = lines[i] with { Translation = text };
+            changed = true;
+        }
+
+        // YRC/QRC and translated LRC can round the same line to different times.
+        var nearby = new Dictionary<int, (long Distance, string Text)>();
+        foreach (var item in available)
+        {
+            int before = FindIndex(item.Time);
+            int after = before + 1;
+            if (before >= 0 && lines[before].StartMs == item.Time) continue;
+            int nearest = before < 0 || (after < lines.Length &&
+                lines[after].StartMs - item.Time < item.Time - lines[before].StartMs) ? after : before;
+            long distance = Math.Abs(lines[nearest].StartMs - item.Time);
+            if (distance > 650 || !string.IsNullOrWhiteSpace(lines[nearest].Translation)) continue;
+            if (!nearby.TryGetValue(nearest, out var previous) || distance < previous.Distance)
+                nearby[nearest] = (distance, item.Text);
+        }
+        foreach (var item in nearby)
+        {
+            lines[item.Key] = lines[item.Key] with { Translation = item.Value.Text };
+            changed = true;
+        }
+        return changed ? new LyricsTimeline(Array.AsReadOnly(lines)) : this;
+    }
+
+    private static List<LyricsLine> ParseTranslation(string? text)
+    {
+        var translated = ParseLrc(text);
+        if (translated.Count != 0 || string.IsNullOrWhiteSpace(text)) return translated;
+        long offset = GetOffset(text);
+        foreach (string row in text.Split('\n'))
+        {
+            string value = row.Trim().TrimStart('\uFEFF');
+            var head = YrcLine.Match(value);
+            if (!head.Success) continue;
+            long start = long.Parse(head.Groups[1].Value, CultureInfo.InvariantCulture);
+            string content = YrcWord.Replace(value[head.Length..], "").Trim();
+            translated.Add(new LyricsLine(Math.Max(0, start + offset), 0, content));
+        }
+        return translated;
     }
 
     public int FindIndex(long positionMs)
@@ -66,8 +121,9 @@ public sealed class LyricsTimeline
         var result = new List<LyricsLine>();
         if (string.IsNullOrWhiteSpace(text)) return result;
         long offset = GetOffset(text);
-        foreach (var raw in text.Split('\n'))
+        foreach (var rawLine in text.Split('\n'))
         {
+            string raw = rawLine.TrimStart('\uFEFF');
             var stamps = Timestamp.Matches(raw);
             if (stamps.Count == 0) continue;
             // Only leading timestamp tags are timing instructions; leave lyric text intact.

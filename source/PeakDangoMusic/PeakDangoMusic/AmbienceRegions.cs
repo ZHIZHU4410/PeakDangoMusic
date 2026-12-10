@@ -12,6 +12,9 @@ internal static class AmbienceRegions
 {
     internal readonly record struct Sample(float Enclosure, float AntiGravity, float Reverb, float ReflectionDelay, float Feedback, float Water, bool GloomFog);
 
+    private static readonly int DefaultLayer = LayerMask.GetMask("Default");
+    private const float RoofRange = 12f;
+
     private delegate bool GravityQuery(Character player, out float fall, out float jump);
     private delegate bool PlanetQuery(Vector3 position, out Vector3 up, out float strength);
 
@@ -137,11 +140,12 @@ internal static class AmbienceRegions
         if (mask == 0) return 0f;
         var across = Vector3.Cross(up, Mathf.Abs(up.x) < 0.8f ? Vector3.right : Vector3.forward).normalized;
         var along = Vector3.Cross(up, across);
-        bool nearRoof = Physics.Raycast(position, up, 4.5f, mask, QueryTriggerInteraction.Ignore);
-        int overhead = 0;
-        if (nearRoof || Physics.Raycast(position, up, 12f, mask, QueryTriggerInteraction.Ignore)) overhead++;
-        if (Physics.Raycast(position + across * 0.65f, up, 12f, mask, QueryTriggerInteraction.Ignore)) overhead++;
-        if (Physics.Raycast(position - across * 0.65f, up, 12f, mask, QueryTriggerInteraction.Ignore)) overhead++;
+        // A solid roof above the character also covers tall or thin caves that the side probes miss.
+        bool centerRoof = Physics.Raycast(position, up, RoofRange, mask, QueryTriggerInteraction.Ignore) ||
+            (Physics.Raycast(position, up, out var roof, RoofRange, DefaultLayer, QueryTriggerInteraction.Ignore) &&
+                roof.collider.attachedRigidbody == null);
+        bool sideRoofs = Physics.Raycast(position + across * 0.65f, up, RoofRange, mask, QueryTriggerInteraction.Ignore) &&
+            Physics.Raycast(position - across * 0.65f, up, RoofRange, mask, QueryTriggerInteraction.Ignore);
 
         float narrow = 0f;
         for (int i = 0; i < 4; i++)
@@ -152,7 +156,7 @@ internal static class AmbienceRegions
                 Physics.Raycast(position, -axis, out var right, 3.1f, mask, QueryTriggerInteraction.Ignore))
                 narrow = Mathf.Max(narrow, 0.48f + 0.52f * Mathf.InverseLerp(6.2f, 2f, left.distance + right.distance));
         }
-        return Mathf.Max(narrow, overhead >= 2 ? 0.82f + narrow * 0.18f : nearRoof ? 0.72f : 0f);
+        return centerRoof || sideRoofs ? 1f : narrow;
     }
 
     private static float WaterAt(Vector3 head, Vector3 torso, WaterZone[] zones)

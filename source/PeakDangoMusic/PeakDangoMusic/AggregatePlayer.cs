@@ -31,7 +31,7 @@ internal sealed class AggregatePlayer : IDisposable
     private sealed class CachedAudio
     {
         internal readonly int Id;
-        internal readonly GdMusicApi.Resolved Result;
+        internal GdMusicApi.Resolved Result;
         internal readonly long Bytes;
         internal float LastUse = Time.unscaledTime;
 
@@ -51,6 +51,7 @@ internal sealed class AggregatePlayer : IDisposable
     private readonly Dictionary<string, float> retryAfter = new();
     private readonly List<AudioLoad> loads = new();
     private readonly List<string> upcomingKeys = new();
+    private string? previousKey;
     private CancellationTokenSource cancel = new();
     private IndependentAudio? transport;
     private AudioLoad? foreground;
@@ -63,7 +64,7 @@ internal sealed class AggregatePlayer : IDisposable
     private float nextPrune;
     private long nextMix;
     private int[]? continuation;
-    private (float Gain, float Pan, float Cutoff, float Wet, float Rate, float Delay, float Feedback)? appliedMix;
+    private (float Gain, float Pan, float Cutoff, float Dry, float Echo, float Rate, float Delay, float Feedback, bool LegacyEcho)? appliedMix;
 
     internal AggregatePlayer(Plugin plugin) => owner = plugin;
 
@@ -72,6 +73,7 @@ internal sealed class AggregatePlayer : IDisposable
     internal bool Busy => SearchPending || PlaybackPending;
     internal bool SearchPending => search != null;
     internal bool PlaybackPending => foreground != null || starting != null;
+    internal bool PlaybackStarting => starting != null;
     internal int CachedSongCount => cached.Count;
     internal GdMusicApi.Track? PlayingTrack => clock?.Playing == true ? current?.Result.Track : null;
 
@@ -108,6 +110,7 @@ internal sealed class AggregatePlayer : IDisposable
 
         AmbienceMix.Tick(owner.Settings, Time.unscaledDeltaTime);
         ReadAudioState();
+        RefreshLyrics(current);
         UpdateAudioMix(volume);
         if (search is { IsCompleted: true } finished)
         {
@@ -167,12 +170,13 @@ internal sealed class AggregatePlayer : IDisposable
         if (transport == null || now < nextMix) return;
         nextMix = now + 50;
         var mix = (Gain: Mathf.Clamp01(volume * AmbienceMix.MusicScale), Pan: AmbienceMix.Pan,
-            Cutoff: AmbienceMix.Cutoff, Wet: Mathf.Clamp01(AmbienceMix.EchoWet), Rate: AmbienceMix.Pitch,
-            Delay: AmbienceMix.EchoDelay, Feedback: AmbienceMix.EchoFeedback);
+            Cutoff: AmbienceMix.Cutoff, Dry: AmbienceMix.DryGain, Echo: Mathf.Clamp01(AmbienceMix.EchoGain), Rate: AmbienceMix.Pitch,
+            Delay: AmbienceMix.EchoDelay, Feedback: AmbienceMix.EchoFeedback, LegacyEcho: AmbienceMix.LegacyEcho);
         if (appliedMix == mix) return;
         appliedMix = mix;
         transport.Send(new { type = "mix", gain = mix.Gain, pan = mix.Pan,
-            cutoff = mix.Cutoff, wet = mix.Wet, rate = mix.Rate, delay = mix.Delay, feedback = mix.Feedback });
+            cutoff = mix.Cutoff, dry = mix.Dry, echo = mix.Echo, rate = mix.Rate, delay = mix.Delay,
+            feedback = mix.Feedback, legacyEcho = mix.LegacyEcho });
     }
 
     private void ReadAudioState()
@@ -258,7 +262,7 @@ internal sealed class AggregatePlayer : IDisposable
     {
         var requestToken = cancel.Token;
         var resolution = MuoniumHub.IsNative(track.Source) ? owner.Hub.ResolveNativeAudio(track) :
-            Task.Run(() => api.Resolve(track, bitrate, requestToken), requestToken);
+            Task.Run(() => api.Resolve(track, bitrate, requestToken, deferLyrics: true), requestToken);
         var load = new AudioLoad(++nextMediaId, key, track, resolution);
         loads.Add(load);
         return load;
@@ -266,16 +270,20 @@ internal sealed class AggregatePlayer : IDisposable
 
     internal void Play(GdMusicApi.Track track, int bitrate, bool loop = false)
     {
-        if (!active || PlaybackPending) return;
+        if (!active || PlaybackStarting) return;
         SetContinuation(Array.Empty<int>());
         repeat = loop;
         string key = AudioKey(track, bitrate);
+        if (foreground?.Key == key) return;
+        if (foreground != null && loads.Count >= 2) CancelLoad(foreground);
+        foreground = null;
         PruneCache();
         if (cached.TryGetValue(key, out var ready))
         {
             StartPlayback(ready);
             return;
         }
+        EnsureTransport();
         foreground = loads.Find(load => load.Key == key) ?? Resolve(track, bitrate, key);
         Status = "正在缓存整首歌曲…";
     }
@@ -288,10 +296,11 @@ internal sealed class AggregatePlayer : IDisposable
         transport?.Send(new { type = "repeat", token, repeat });
     }
 
-    internal void Prefetch(IReadOnlyList<GdMusicApi.Track> upcoming, int bitrate, bool mayLoad)
+    internal void Prefetch(IReadOnlyList<GdMusicApi.Track> upcoming, GdMusicApi.Track? previous, int bitrate, bool mayLoad)
     {
         upcomingKeys.Clear();
         foreach (var track in upcoming) upcomingKeys.Add(AudioKey(track, bitrate));
+        previousKey = previous == null ? null : AudioKey(previous, bitrate);
         if (!active || current == null || PlaybackPending) return;
 
         var ready = new List<int>();
@@ -305,13 +314,17 @@ internal sealed class AggregatePlayer : IDisposable
         }
         SetContinuation(ready.ToArray());
 
-        if (!mayLoad || Busy || loads.Count != 0) return;
-        foreach (var track in upcoming)
+        if (!mayLoad || Busy || loads.Count >= 2) return;
+        var candidates = upcoming.Take(1).Concat(previous == null ? Array.Empty<GdMusicApi.Track>() : new[] { previous })
+            .Concat(upcoming.Skip(1));
+        foreach (var track in candidates)
         {
             string key = AudioKey(track, bitrate);
-            if (cached.ContainsKey(key) || retryAfter.ContainsKey(key)) continue;
+            if (cached.ContainsKey(key) || retryAfter.ContainsKey(key) || loads.Any(load => load.Key == key)) continue;
+            if (MuoniumHub.IsNative(track.Source) && loads.Any(load => load.Result == null &&
+                !load.Resolve.IsCompleted && MuoniumHub.IsNative(load.Track.Source))) continue;
             Resolve(track, bitrate, key);
-            break;
+            if (loads.Count >= 2) break;
         }
     }
 
@@ -373,8 +386,19 @@ internal sealed class AggregatePlayer : IDisposable
         TrackStarted?.Invoke(ready.Result.Track);
     }
 
+    private void RefreshLyrics(CachedAudio? audio)
+    {
+        if (audio?.Result.PendingLyrics is not { IsCompleted: true } pending) return;
+        var lyrics = pending.IsCompletedSuccessfully ? pending.Result : audio.Result.Lyrics;
+        _ = pending.Exception;
+        audio.Result = audio.Result with { Lyrics = lyrics, PendingLyrics = null };
+        if (lyrics.Lines.Count > 0) generation++;
+        if (!PlaybackPending) Status = PlayingStatus(audio);
+    }
+
     private static string PlayingStatus(CachedAudio item) =>
-        (item.Result.Lyrics.Lines.Count > 0 ? "正在播放 · 同步歌词" : "正在播放 · 该歌曲未提供同步歌词") +
+        (item.Result.Lyrics.Lines.Count > 0 ? "正在播放 · 同步歌词" :
+            item.Result.PendingLyrics != null ? "正在播放 · 正在加载歌词" : "正在播放 · 该歌曲未提供同步歌词") +
         (item.Result.Note.Length > 0 ? "\n" + item.Result.Note : "");
 
     private void PruneCache()
@@ -387,7 +411,7 @@ internal sealed class AggregatePlayer : IDisposable
         foreach (var entry in cached.OrderByDescending(entry =>
             {
                 int index = upcomingKeys.IndexOf(entry.Key);
-                return index < 0 ? int.MaxValue : index;
+                return index >= 0 ? index : entry.Key == previousKey ? 1 : int.MaxValue;
             }).ThenBy(entry => entry.Value.LastUse).ToArray())
         {
             if (InUse(entry.Value)) continue;

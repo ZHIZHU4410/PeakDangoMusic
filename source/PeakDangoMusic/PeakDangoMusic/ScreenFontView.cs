@@ -41,6 +41,9 @@ internal sealed class ScreenFontView : IDisposable
 	private int height;
 
 	private float scale;
+	private string shownTranslation = "";
+	private float originalHeight;
+	private float translatedHeight;
 
 	internal ScreenFontView(MusicSettings settings)
 	{
@@ -55,7 +58,7 @@ internal sealed class ScreenFontView : IDisposable
 		}
 	}
 
-	internal bool Draw(LyricAnimation animation, long position, int serial, string translated)
+	internal bool Draw(LyricAnimation animation, long position, int serial, string translated, float progress)
 	{
 		if (failed)
 		{
@@ -66,10 +69,11 @@ internal sealed class ScreenFontView : IDisposable
 			if ((Object)(object)root == (Object)null)
 			{
 				asset = new FontLibrary.Asset(settings.FontPath.Value);
-				root = new GameObject("DangoMusic custom-font screen", new Type[2]
+				root = new GameObject("DangoMusic custom-font screen", new Type[]
 				{
 					typeof(RectTransform),
-					typeof(Canvas)
+					typeof(Canvas),
+					typeof(CinematicLyricCanvas)
 				});
 				Object.DontDestroyOnLoad((Object)(object)root);
 				Canvas component = root.GetComponent<Canvas>();
@@ -79,16 +83,24 @@ internal sealed class ScreenFontView : IDisposable
 				translation = Create("Translation");
 			}
 			root.SetActive(true);
-			if (previous != animation || width != Screen.width || height != Screen.height || scale != settings.FontSize.Value)
+			string translatedText = settings.Translation.Value ? translated : "";
+			if (previous != animation || width != Screen.width || height != Screen.height ||
+				scale != settings.FontSize.Value || shownTranslation != translatedText)
 			{
 				previous = animation;
 				width = Screen.width;
 				height = Screen.height;
 				scale = settings.FontSize.Value;
-				((TMP_Text)text).fontSize = Mathf.Clamp((float)height / 1080f * 28f * scale, 16f, 84f);
 				((TMP_Text)text).text = string.Concat(animation.Graphemes.Select((LyricGrapheme g) => g.Text));
-				((TMP_Text)text).rectTransform.sizeDelta = new Vector2((float)width * 0.32f, (float)height * 0.3f);
+				text.fontSize = Mathf.Clamp(height / 1080f * 28f * scale, 16f, 84f);
+				originalHeight = LyricLayout.MeasureText(text, width * 0.32f);
 				((TMP_Text)text).ForceMeshUpdate(true, true);
+				shownTranslation = translatedText;
+				translation.text = shownTranslation;
+				translation.fontSize = text.fontSize * 0.72f;
+				translatedHeight = string.IsNullOrWhiteSpace(shownTranslation) ? 0f :
+					LyricLayout.MeasureText(translation, width * 0.32f);
+				translation.ForceMeshUpdate(true, true);
 				original = ((TMP_Text)text).textInfo.CopyMeshInfoVertexData();
 				mapping = new int[((TMP_Text)text).textInfo.characterCount];
 				for (int num = 0; num < mapping.Length; num++)
@@ -101,7 +113,9 @@ internal sealed class ScreenFontView : IDisposable
 					mapping[num] = num2;
 				}
 			}
-			Vector2 val = new Vector2((float)width * ((serial % 2 == 0) ? 0.22f : 0.78f), (float)height * 0.39f);
+			float total = originalHeight + (translatedHeight > 0f ? translatedHeight + 8f : 0f);
+			float top = height - LyricLayout.ScreenTop(height, total, progress);
+			Vector2 val = new Vector2(width * ((serial % 2 == 0) ? 0.22f : 0.78f), top);
 			((Transform)((TMP_Text)text).rectTransform).position = (Vector2)(val);
 			palette.Update(new Vector2(val.x / (float)width, (val.y - ((TMP_Text)text).preferredHeight * 0.5f) / (float)height));
 			Material[] fontMaterials = ((TMP_Text)text).fontMaterials;
@@ -117,11 +131,8 @@ internal sealed class ScreenFontView : IDisposable
 				LyricMaterial.Apply(val3, settings, palette);
 			}
 			((Graphic)text).color = Color.white;
-			((TMP_Text)translation).fontSize = ((TMP_Text)text).fontSize * 0.7f;
-			((TMP_Text)translation).rectTransform.sizeDelta = new Vector2((float)width * 0.32f, (float)height * 0.12f);
-			((Transform)((TMP_Text)translation).rectTransform).position = (Vector2)(val - new Vector2(0f, ((TMP_Text)text).preferredHeight + 8f));
-			((TMP_Text)translation).text = (settings.Translation.Value ? translated : "");
-			((Graphic)translation).color = Color.white;
+			translation.rectTransform.position = val - new Vector2(0f, originalHeight + 8f);
+			((Graphic)translation).color = new Color(1f, 1f, 1f, settings.TranslationOpacity.Value);
 			TMP_TextInfo textInfo = ((TMP_Text)text).textInfo;
 			for (int num4 = 0; num4 < textInfo.meshInfo.Length && num4 < original.Length; num4++)
 			{
@@ -177,8 +188,7 @@ internal sealed class ScreenFontView : IDisposable
 		((TMP_Text)val2).alignment = (TextAlignmentOptions)258;
 		((TMP_Text)val2).rectTransform.pivot = new Vector2(0.5f, 1f);
 		((TMP_Text)val2).enableWordWrapping = true;
-		((TMP_Text)val2).maxVisibleLines = 3;
-		((TMP_Text)val2).overflowMode = (TextOverflowModes)1;
+		((TMP_Text)val2).overflowMode = TextOverflowModes.Overflow;
 		((TMP_Text)val2).fontSharedMaterial = new Material(((TMP_Text)val2).fontSharedMaterial);
 		return val2;
 	}

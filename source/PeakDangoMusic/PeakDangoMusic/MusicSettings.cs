@@ -16,6 +16,8 @@ internal sealed class MusicSettings
 
 	internal readonly ConfigEntry<bool> Translation;
 
+	internal readonly ConfigEntry<float> TranslationOpacity;
+
 	internal readonly ConfigEntry<bool> Glow;
 
 	internal readonly ConfigEntry<bool> Pop;
@@ -124,6 +126,8 @@ internal sealed class MusicSettings
 
 	internal readonly ConfigEntry<Key> CinematicKey;
 
+	internal readonly ConfigEntry<Key> PreviousTrackKey, NextTrackKey;
+
 	internal readonly ConfigEntry<bool> WorldCommentsEnabled;
 
 	internal readonly ConfigEntry<bool> IdleCameraEnabled;
@@ -146,6 +150,8 @@ internal sealed class MusicSettings
 	{
 		PerspectiveKey = config.Bind("按键", "切换视角", Key.None, "切换角色视角的按键。None 为未设置，可在播放器设置中修改。");
 		CinematicKey = config.Bind("按键", "切换闲置运镜", Key.None, "地图内手动进入或退出运镜。None 为未设置。");
+		PreviousTrackKey = config.Bind("按键", "上一曲", Key.None, "切换到队列上一首歌曲。");
+		NextTrackKey = config.Bind("按键", "下一曲", Key.None, "切换到队列下一首歌曲。");
 		WorldCommentsEnabled = config.Bind("外观", "显示地图热门评论", true, "在地图播放音乐时显示当前歌曲的热门评论。");
 		IdleCameraEnabled = config.Bind("镜头", "启用闲置运镜", true, "在地图中达到设定的无操作时间后自动切换镜头，有输入时恢复所选视角。");
 		IdleCameraSeconds = config.Bind("镜头", "闲置等待秒数", 45,
@@ -185,6 +191,8 @@ internal sealed class MusicSettings
 		AutoDayNight = config.Bind<bool>("显示", "昼夜自动字色", true, "开启：游戏白天深色、夜晚浅色；不随视角、天气或发光切换。关闭后使用手动字色。");
 		ManualDark = config.Bind<bool>("显示", "手动深色字", false, "关闭昼夜自动字色后生效：开启为深色，关闭为浅色；两种字色均保留光晕。");
 		Translation = config.Bind<bool>("显示", "显示汉化歌词", false, "PEAK扩展选项；原项目只显示原文，默认关闭附加翻译。");
+		TranslationOpacity = config.Bind("显示", "译文不透明度", 1f,
+			new ConfigDescription("只调整译文透明度。0 完全透明，1 完全显示。", new AcceptableValueRange<float>(0f, 1f)));
 		Mode = config.Bind<int>("显示", "播放方式", 0, new ConfigDescription("0整句；1单词（中文无词库时按字）；2整句固定位置、逐字显现，下一句才换位置。", (AcceptableValueBase)(object)new AcceptableValueRange<int>(0, 2), Array.Empty<object>()));
 		FontSize = config.Bind<float>("显示", "世界字号", 1f, new ConfigDescription("对应原项目Scale：0.5–3，默认1倍；Unity字号根据倍率和距离换算。", (AcceptableValueBase)(object)new AcceptableValueRange<float>(0.5f, 3f), Array.Empty<object>()));
 		Brightness = config.Bind<float>("显示", "文字亮度", 1f, new ConfigDescription("PEAK材质增益，默认1，不额外提高原项目暖白字色亮度。", (AcceptableValueBase)(object)new AcceptableValueRange<float>(1f, 6f), Array.Empty<object>()));
@@ -225,6 +233,7 @@ internal sealed class MusicSettings
 		ManualDark.Value = false;
 		Enabled.Value = true;
 		Translation.Value = false;
+		TranslationOpacity.Value = 1f;
 		Mode.Value = 0;
 		FontSize.Value = 1f;
 		Brightness.Value = 1f;

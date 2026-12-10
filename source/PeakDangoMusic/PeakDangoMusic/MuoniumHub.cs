@@ -530,12 +530,12 @@ internal sealed partial class MuoniumHub : IDisposable
         library.Flush(Time.unscaledTime);
         if (Time.unscaledTime >= nextPrefetch)
         {
-            nextPrefetch = Time.unscaledTime + 0.5f;
+            nextPrefetch = Time.unscaledTime + 0.2f;
             CoverCache.CollectDownloads();
             UpdateUpcoming();
             if (current != null) plugin.Aggregate.SetRepeat(RepeatCurrent(current));
-            plugin.Aggregate.Prefetch(upcoming, plugin.Settings.AggregateBitrate.Value,
-                !Busy && !polling && heartTask == null && plugin.Settings.PrefetchSongs.Value > 0);
+            plugin.Aggregate.Prefetch(upcoming, PreviousTrack(), plugin.Settings.AggregateBitrate.Value,
+                !Busy && heartTask == null && plugin.Settings.PrefetchSongs.Value > 0);
             if (closedAt >= 0f && Time.unscaledTime - closedAt >= CacheLifetime)
             {
                 closedAt = -1f;
@@ -722,9 +722,11 @@ internal sealed partial class MuoniumHub : IDisposable
 
     internal async Task<GdMusicApi.Resolved> ResolveNativeAudio(GdMusicApi.Track track)
     {
-        var response = await client.Call("resolve", track.Source, new JObject
+        bool separateLyrics = track.Source is "ncm" or "qq";
+        var request = new JObject
         {
             ["trackId"] = track.Id,
+            ["audioOnly"] = separateLyrics,
             ["track"] = new JObject
             {
                 ["id"] = track.Id,
@@ -732,21 +734,52 @@ internal sealed partial class MuoniumHub : IDisposable
                 ["artist"] = track.Artist,
                 ["album"] = track.Album
             }
-        }).ConfigureAwait(false);
-        var lyrics = LyricsTimeline.Parse((string?)response["lrc"], (string?)response["yrc"], (string?)response["tlyric"]);
-        if (lyrics.Lines.Count == 0 && response["lines"] is JArray lines)
+        };
+        var response = await client.Call("resolve", track.Source, request).ConfigureAwait(false);
+        var lyrics = ParseNativeLyrics(response, track.Source);
+        string url = (string?)response["url"] ?? "";
+        string note = (bool?)response["trial"] == true ? "平台返回试听片段，需按账号权限播放" : "";
+        return new GdMusicApi.Resolved(track, url, lyrics, note, (string?)response["format"] ?? "")
         {
-            lyrics = LyricsTimeline.FromLines(lines.OfType<JObject>().Select(line => new LyricsLine(
+            PendingLyrics = separateLyrics && lyrics.Lines.Count == 0 && url.Length != 0
+                ? ReadNativeLyrics(track.Source, (JObject)request.DeepClone()) : null
+        };
+    }
+
+    private async Task<LyricsTimeline> ReadNativeLyrics(string source, JObject request)
+    {
+        try
+        {
+            return ParseNativeLyrics(await client.Call("lyrics", source, request).ConfigureAwait(false), source);
+        }
+        catch (Exception error)
+        {
+            DiagnosticLog.Report("Muonium音乐", "读取同步歌词", error);
+            return LyricsTimeline.Empty;
+        }
+    }
+
+    private static LyricsTimeline ParseNativeLyrics(JObject response, string source)
+    {
+        string? Decode(string field)
+        {
+            var value = (string?)response[field];
+            return source == "qq" ? System.Net.WebUtility.HtmlDecode(value) : value;
+        }
+        var lyrics = LyricsTimeline.Parse(Decode("lrc"), Decode("yrc"), Decode("tlyric"));
+        if (response["lines"] is JArray lines)
+        {
+            var parsed = LyricsTimeline.FromLines(lines.OfType<JObject>().Select(line => new LyricsLine(
                 (long?)line["startMs"] ?? 0,
                 (long?)line["durationMs"] ?? 0,
                 (string?)line["text"] ?? "",
                 (line["words"] as JArray)?.OfType<JObject>().Select(word => new LyricsWord(
                     (long?)word["startMs"] ?? 0, (long?)word["durationMs"] ?? 0, (string?)word["text"] ?? "")).ToArray(),
                 (string?)line["translation"] ?? "")));
+            lyrics = lyrics.Lines.Count == 0 ? parsed : lyrics.WithTranslations(
+                parsed.Lines.Select(line => new LyricsLine(line.StartMs, 0, line.Translation)));
         }
-        string url = (string?)response["url"] ?? "";
-        string note = (bool?)response["trial"] == true ? "平台返回试听片段，需按账号权限播放" : "";
-        return new GdMusicApi.Resolved(track, url, lyrics, note, (string?)response["format"] ?? "");
+        return lyrics;
     }
 
     private float nextPrefetch;
@@ -926,7 +959,7 @@ internal sealed partial class MuoniumHub : IDisposable
 
 	private void Play(GdMusicApi.Track track, bool replaceQueue = false, bool automatic = false)
 	{
-		if (plugin.Aggregate.PlaybackPending)
+		if (plugin.Aggregate.PlaybackStarting || (automatic && plugin.Aggregate.PlaybackPending))
 		{
 			message = "正在加载音频，请稍候";
 			return;
@@ -972,6 +1005,7 @@ internal sealed partial class MuoniumHub : IDisposable
 	private void Started(GdMusicApi.Track track)
 	{
         CancelAutoAdvance();
+        nextPrefetch = 0f;
         tryingHeartBatch = false;
         CancelSeek();
         upcomingVersion = -1;
@@ -1048,8 +1082,27 @@ internal sealed partial class MuoniumHub : IDisposable
         advancePending = false;
     }
 
-	private void Next(int direction)
+    private GdMusicApi.Track? PreviousTrack()
+    {
+        if (queueIndex < 0 || queueIndex >= library.Queue.Count || library.Queue.Count <= 1) return null;
+        if (playMode == ShuffleMode)
+        {
+            string activeKey = PlayerLibrary.Key(library.Queue[queueIndex]);
+            return library.History.FirstOrDefault(track => PlayerLibrary.Key(track) != activeKey &&
+                library.Queue.Any(item => PlayerLibrary.Key(item) == PlayerLibrary.Key(track)));
+        }
+        if (playMode == HeartMode && queueIndex == 0) return null;
+        return library.Queue[(queueIndex + library.Queue.Count - 1) % library.Queue.Count];
+    }
+
+	internal void Next(int direction)
 	{
+        if (direction < 0 && PreviousTrack() is { } previous)
+        {
+            Play(previous);
+            return;
+        }
+        if (direction < 0 && playMode is ShuffleMode or HeartMode) return;
         if (playMode == HeartMode)
         {
             if (heartTask != null || plugin.Aggregate.PlaybackPending) return;
@@ -1064,10 +1117,7 @@ internal sealed partial class MuoniumHub : IDisposable
 		}
 		if (queueIndex < 0 || queueIndex >= library.Queue.Count)
 		{
-			if (current != null)
-			{
-				Play(current);
-			}
+			Play(current ?? library.Queue[direction < 0 ? library.Queue.Count - 1 : 0]);
 			return;
 		}
 		int count = library.Queue.Count;
@@ -2292,8 +2342,6 @@ internal sealed partial class MuoniumHub : IDisposable
         GUILayout.Space(8f);
         DrawCameraBinding("视角切换键", Plugin.CameraBinding.Perspective, plugin.Settings.PerspectiveKey);
         DrawCameraBinding("运镜快捷键", Plugin.CameraBinding.Cinematic, plugin.Settings.CinematicKey);
-        if (plugin.RecordingCameraBinding != Plugin.CameraBinding.None)
-            Hint("Esc 取消录入。请选择与播放器、另一项视角绑定和游戏操作分开的按键。");
         Hint("地图内按运镜快捷键进入或退出。移动鼠标、使用其他按键或操作手柄也可退出。");
         GUILayout.Space(12f);
         if (ActionButton(plugin.Settings.IdleCameraEnabled.Value ? "自动运镜 · 已开启" : "自动运镜 · 已关闭", 160f))
@@ -2308,6 +2356,10 @@ internal sealed partial class MuoniumHub : IDisposable
         SectionHeader("地图热门评论", "关闭时立即隐藏地图上的评论。");
         if (ActionButton(plugin.Settings.WorldCommentsEnabled.Value ? "热门评论 · 已开启" : "热门评论 · 已关闭", 160f))
             plugin.Settings.WorldCommentsEnabled.Value = !plugin.Settings.WorldCommentsEnabled.Value;
+        GUILayout.Space(18f);
+        SectionHeader("播放快捷键", "录入期间按 Esc 取消。");
+        DrawCameraBinding("上一曲", Plugin.CameraBinding.PreviousTrack, plugin.Settings.PreviousTrackKey);
+        DrawCameraBinding("下一曲", Plugin.CameraBinding.NextTrack, plugin.Settings.NextTrackKey);
         GUILayout.Space(18f);
         SectionHeader("缓存", $"当前已缓存 {plugin.Aggregate.CachedSongCount} 首。队列会提前加载后续歌曲。");
         plugin.Settings.CacheMinutes.Value = (int)MiniSlider("保留分钟", plugin.Settings.CacheMinutes.Value, 1, 60, 1);

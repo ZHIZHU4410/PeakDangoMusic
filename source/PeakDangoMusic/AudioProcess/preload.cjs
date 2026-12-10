@@ -3,7 +3,8 @@ const { ipcRenderer } = require('electron');
 const buffers = new Map();
 const decoding = new Set();
 const emit = message => ipcRenderer.send('audio-state', message);
-let context, gain, filter, pan, dry, echo, delay, feedback, monitor, leftMeter, rightMeter;
+let context, input, gain, filter, filtered, bypass, pan, dry, echo, delay, feedback, monitor, leftMeter, rightMeter;
+let legacyEcho, legacyWet;
 let current = 0, token = 0, revision = 0, lastCycle = 0;
 let next = [];
 let voice, anchor = 0, startTime = 0, rate = 1, repeat = false, ended = false;
@@ -16,8 +17,13 @@ const waveform = new Float32Array(256);
 function initialize() {
   if (context) return;
   context = new AudioContext({ latencyHint: 'playback' });
+  input = context.createGain();
   filter = context.createBiquadFilter();
   filter.type = 'lowpass';
+  filtered = context.createGain();
+  bypass = context.createGain();
+  filtered.gain.value = mix.cutoff < 20000 ? 1 : 0;
+  bypass.gain.value = 1 - filtered.gain.value;
   pan = context.createStereoPanner();
   gain = context.createGain();
   dry = context.createGain();
@@ -27,10 +33,17 @@ function initialize() {
   feedback = context.createGain();
   delay.delayTime.value = mix.delay ?? 0.1;
   feedback.gain.value = mix.feedback ?? 0.42;
-  dry.gain.value = 1 - mix.wet;
-  echo.gain.value = mix.wet * (1 - feedback.gain.value);
-  filter.connect(pan).connect(dry).connect(gain).connect(context.destination);
+  dry.gain.value = mix.dry ?? (1 - mix.wet);
+  echo.gain.value = 0;
+  legacyEcho = context.createConvolver();
+  legacyEcho.normalize = false;
+  legacyWet = context.createGain();
+  legacyWet.gain.value = 0;
+  input.connect(filter).connect(filtered).connect(pan);
+  input.connect(bypass).connect(pan);
+  pan.connect(dry).connect(gain).connect(context.destination);
   pan.connect(delay).connect(echo).connect(gain);
+  pan.connect(legacyEcho).connect(legacyWet).connect(gain);
   delay.connect(feedback).connect(delay);
   monitor = context.createChannelSplitter(2);
   leftMeter = context.createAnalyser();
@@ -47,11 +60,25 @@ function applyMix() {
   gain.gain.setTargetAtTime(mix.gain, now, 0.025);
   pan.pan.setTargetAtTime(mix.pan, now, 0.025);
   filter.frequency.setTargetAtTime(Math.min(mix.cutoff, context.sampleRate * 0.49), now, 0.025);
+  const lowPassActive = mix.cutoff < 20000;
+  filtered.gain.setTargetAtTime(lowPassActive ? 1 : 0, now, 0.025);
+  bypass.gain.setTargetAtTime(lowPassActive ? 0 : 1, now, 0.025);
   const feedbackLevel = Math.min(0.7, Math.max(0, mix.feedback ?? 0.42));
   delay.delayTime.setTargetAtTime(Math.min(0.19, Math.max(0.025, mix.delay ?? 0.1)), now, 0.055);
   feedback.gain.setTargetAtTime(feedbackLevel, now, 0.055);
-  dry.gain.setTargetAtTime(1 - mix.wet, now, 0.025);
-  echo.gain.setTargetAtTime(mix.wet * (1 - feedbackLevel), now, 0.025);
+  dry.gain.setTargetAtTime(mix.dry ?? (1 - mix.wet), now, 0.025);
+  const echoLevel = mix.echo ?? (mix.wet * (1 - feedbackLevel));
+  if (mix.legacyEcho && !legacyEcho.buffer) {
+    // A feedback DelayNode is limited to a render block. Use the legacy 1 ms impulse response.
+    const taps = 16;
+    const frames = context.sampleRate * mix.delay;
+    const response = context.createBuffer(1, Math.round(taps * frames) + 1, context.sampleRate);
+    const samples = response.getChannelData(0);
+    for (let tap = 1; tap <= taps; tap++) samples[Math.round(tap * frames)] = feedbackLevel ** (tap - 1);
+    legacyEcho.buffer = response;
+  }
+  echo.gain.setTargetAtTime(mix.legacyEcho ? 0 : echoLevel, now, 0.025);
+  legacyWet.gain.setTargetAtTime(mix.legacyEcho ? echoLevel : 0, now, 0.025);
   if (rate !== mix.rate) {
     anchor = rawPosition();
     startTime = now;
@@ -124,7 +151,7 @@ function startVoice() {
   source.playbackRate.value = rate;
   startTime = context.currentTime;
   voice = source;
-  source.connect(filter);
+  source.connect(input);
   source.connect(monitor);
   source.onended = () => {
     if (voice !== source) return;

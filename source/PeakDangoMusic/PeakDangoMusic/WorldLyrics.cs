@@ -1,6 +1,5 @@
 ﻿using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.IO;
 using System.Linq;
 using BepInEx.Logging;
@@ -26,6 +25,7 @@ internal sealed class WorldLyrics : IDisposable
 		internal LyricsLine Line;
 
 		internal LyricAnimation Animation;
+		internal Bounds LayoutBounds;
 
 		internal TMP_MeshInfo[] Original;
 
@@ -347,29 +347,36 @@ internal sealed class WorldLyrics : IDisposable
 		{
 			return null;
 		}
-		string text = Limit(raw.Text, 160);
-		string text2 = (settings.Translation.Value ? Limit(raw.Translation, 160) : "");
-		LyricsLine line = ((text == raw.Text) ? raw : new LyricsLine(raw.StartMs, raw.DurationMs, text, null, text2));
+		string translation = settings.Translation.Value ? raw.Translation : "";
 		Entry entry = new Entry
 		{
 			Root = new GameObject("DangoMusic lyric"),
-			Line = line,
-			Animation = new LyricAnimation(line, next, settings.Mode.Value == 1, settings.Mode.Value != 1),
+			Line = raw,
+			Animation = new LyricAnimation(raw, next, settings.Mode.Value == 1, settings.Mode.Value != 1),
 			Born = Time.unscaledTime
 		};
 		entry.Root.transform.SetParent(root.transform, false);
-		entry.Main = Text(entry.Root, "Original", text, settings.WorldFontSize);
-		entry.Translation = Text(entry.Root, "Translation", text2, settings.WorldFontSize * 0.72f);
-		float num = Mathf.Min(settings.Distance.Value * 0.6f, 6.5f);
-		((TMP_Text)entry.Main).rectTransform.sizeDelta = new Vector2(num, 20f);
-		((TMP_Text)entry.Translation).rectTransform.sizeDelta = new Vector2(num, 20f);
+		entry.Main = Text(entry.Root, "Original", raw.Text, settings.WorldFontSize);
+		entry.Translation = Text(entry.Root, "Translation", translation, settings.WorldFontSize * 0.72f);
+		float width = Mathf.Min(settings.Distance.Value * 0.6f, 6.5f);
+		LyricLayout.MeasureText(entry.Main, width);
+		if (!string.IsNullOrWhiteSpace(translation))
+			LyricLayout.MeasureText(entry.Translation, width);
 		((TMP_Text)entry.Main).ForceMeshUpdate(true, true);
 		((TMP_Text)entry.Translation).ForceMeshUpdate(true, true);
 		entry.MainMaterials = ((TMP_Text)entry.Main).fontMaterials;
 		entry.TranslationMaterials = ((TMP_Text)entry.Translation).fontMaterials;
-		Bounds textBounds = ((TMP_Text)entry.Main).textBounds;
-		float num2 = Mathf.Max(0.3f, textBounds.size.y);
-		entry.Translation.transform.localPosition = new Vector3(0f, (0f - num2) * 0.6f - 0.2f, 0f);
+		entry.LayoutBounds = entry.Main.textBounds;
+		if (!string.IsNullOrWhiteSpace(translation))
+		{
+			Bounds bounds = entry.Translation.textBounds;
+			float gap = Mathf.Max(0.06f, entry.Main.fontSize * 0.025f);
+			Vector3 offset = Vector3.down * (bounds.max.y - entry.LayoutBounds.min.y + gap);
+			entry.Translation.transform.localPosition = offset;
+			bounds.center += offset;
+			entry.LayoutBounds.Encapsulate(bounds);
+		}
+		entry.LayoutBounds.Expand(settings.WorldFontSize * 0.045f);
 		if (shot is { } placement)
 		{
 			entry.Anchor = placement.Position;
@@ -413,8 +420,7 @@ internal sealed class WorldLyrics : IDisposable
 		((TMP_Text)val2).text = value;
 		((TMP_Text)val2).richText = false;
 		((TMP_Text)val2).enableWordWrapping = true;
-		((TMP_Text)val2).maxVisibleLines = 3;
-		((TMP_Text)val2).overflowMode = (TextOverflowModes)1;
+		((TMP_Text)val2).overflowMode = TextOverflowModes.Overflow;
 		((TMP_Text)val2).alignment = (TextAlignmentOptions)514;
 		((Graphic)val2).color = Color.white;
 		((Graphic)val2).raycastTarget = false;
@@ -553,6 +559,11 @@ internal sealed class WorldLyrics : IDisposable
 				entry.Root.transform.position = positionAnchor + ((Component)camera).transform.up * num6 +
 					LyricWeather.Drift(0.22f * settings.FontSize.Value, entry.Born);
 				entry.Root.transform.localScale = Vector3.one * num5;
+				var fitted = LyricLayout.KeepInFrame(camera, entry.Root.transform, entry.LayoutBounds, num5,
+					LyricLayout.Progress(position, cachedLine.StartMs, cachedEnd));
+				if (fitted != entry.Root.transform.position && (settings.AllowWalls.Value ||
+					!Physics.Linecast(camera.transform.position, fitted, PlayerPerspective.TerrainMask, QueryTriggerInteraction.Ignore)))
+					entry.Root.transform.position = fitted;
 				if (entry.Appearance != appearance)
 				{
 					foreach (Material material in entry.MainMaterials)
@@ -562,7 +573,7 @@ internal sealed class WorldLyrics : IDisposable
 					entry.Appearance = appearance;
 				}
 				if (entry.Retired < 0f && settings.Translation.Value && entry.Line.Translation.Length > 0)
-					((TMP_Text)entry.Translation).alpha = num4;
+					((TMP_Text)entry.Translation).alpha = num4 * settings.TranslationOpacity.Value;
 				if (entry.Retired < 0f)
 				{
 					entry.LastPosition = position;
@@ -613,16 +624,6 @@ internal sealed class WorldLyrics : IDisposable
 				entry.TranslationHalo.Update((TMP_Text)(object)entry.Translation, settings, palette, entry.TranslationMaterials);
 			}
 		}
-	}
-
-	private static string Limit(string text, int elements)
-	{
-		int[] array = StringInfo.ParseCombiningCharacters(text);
-		if (array.Length > elements)
-		{
-			return text.Substring(0, array[elements]) + "…";
-		}
-		return text;
 	}
 
 	private void ClearEntries()

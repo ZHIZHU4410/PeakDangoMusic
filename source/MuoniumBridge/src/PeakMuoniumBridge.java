@@ -131,10 +131,15 @@ public final class PeakMuoniumBridge {
                 var rows=source==MusicSource.QQ?api.getQq().getPlaylistTracks(id):api.getNetease().getPlaylistTracks(id);
                 out.add("tracks",list(rows));break;
             }
+            case "lyrics":
             case "resolve":{
                 Track track=tracks.get(platform+":"+text(q,"trackId"));
                 if(track==null&&q.has("track")){var t=q.getAsJsonObject("track");track=new Track(source,text(t,"id"),source==MusicSource.QQ?text(t,"id"):null,text(t,"title"),text(t,"artist"),text(t,"album"),0,null,false);}
                 if(track==null)throw new IllegalArgumentException("track missing");
+                if (op.equals("lyrics")) {
+                    putLyrics(out, track);
+                    break;
+                }
                 SongUrl url=source==MusicSource.QQ
                     ? api.getQq().getSongUrl(track,AudioQuality.HIGH,true)
                     : api.getNetease().getSongUrl(track,AudioQuality.HIGH);
@@ -146,15 +151,23 @@ public final class PeakMuoniumBridge {
                     format="mp3";
                 }
                 out.addProperty("url",playbackUrl);out.addProperty("format",format);out.addProperty("trial",url.isTrial());out.addProperty("trialStartMs",url.getTrialStartMs());
-                try{Lyric lyric=api.getLyric(track);out.add("lines",gson.toJsonTree(lyric.getLines()));
-                    // Preserve raw syllable data for the same parser used in PEAK 2.1.2.
-                    out.addProperty("lrc",lyric.getLrc());out.addProperty("yrc",lyric.getYrc());out.addProperty("tlyric",lyric.getTranslated());
-                }catch(Exception ignored){out.add("lines",new JsonArray());}
+                if (!q.has("audioOnly") || !q.get("audioOnly").getAsBoolean()) putLyrics(out, track);
                 break;
             }
             default:throw new IllegalArgumentException("unsupported operation");
         }
         return out;
+    }
+    private void putLyrics(JsonObject out, Track track) {
+        try {
+            Lyric lyric = api.getLyric(track);
+            out.add("lines", gson.toJsonTree(lyric.getLines()));
+            out.addProperty("lrc", lyric.getLrc());
+            out.addProperty("yrc", lyric.getYrc());
+            out.addProperty("tlyric", lyric.getTranslated());
+        } catch (Exception ignored) {
+            out.add("lines", new JsonArray());
+        }
     }
     static String qrImage(String content)throws Exception{
         var matrix=new QRCodeWriter().encode(content,BarcodeFormat.QR_CODE,280,280,Map.of(EncodeHintType.MARGIN,4));var image=new BufferedImage(280,280,BufferedImage.TYPE_INT_RGB);

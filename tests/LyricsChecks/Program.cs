@@ -152,8 +152,21 @@ using(var qqLine=System.Text.Json.JsonDocument.Parse("{\"retcode\":0,\"lyric\":\
 using(var encoded=System.Text.Json.JsonDocument.Parse(System.Text.Json.JsonSerializer.Serialize(new{retcode=0,lyric=Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes("[00:02.00]编码歌词"))})))
  Check(DangoMusic.Desktop.QqPublicLyricsClient.ParseLyrics(encoded.RootElement).Lines.Count==1,"QQ base64 lyric response");
 Console.WriteLine($"Restored-player assertions: {checks}");
-await KugouApiChecks.Run(Check);
-Console.WriteLine($"API regression assertions: {checks}");
+var lyricsWithOffsets = LyricsTimeline.Parse("[00:01.00]甲\n[00:02.00]乙\n[00:04.00]丙", null,
+    "\uFEFF[00:01.00]精确\n[00:01.14]重复\n[00:02.31]有偏差的译文\n[00:05.10]超出容差");
+Check(lyricsWithOffsets.Lines.Select(l => l.Translation).SequenceEqual(new[] { "精确", "有偏差的译文", "" }),
+    "Exact translations win and nearby lines never steal or duplicate the same translation");
+var timedTranslation = LyricsTimeline.Parse(null,
+    "[1000,700](1000,700,0)原文\n[2300,700](2300,700,0)下一句",
+    "[1050,700](1050,700,0)分时译文\n[2400,700]行级译文");
+Check(timedTranslation.Lines.Select(l => l.Translation).SequenceEqual(new[] { "分时译文", "行级译文" }),
+    "Timed translation can contain word timestamps or plain line text");
+var fallbackTranslation = lyricsWithOffsets.WithTranslations(new []
+{
+    new LyricsLine(1000, 0, "备用"), new LyricsLine(4080, 0, "补齐")
+});
+Check(fallbackTranslation.Lines[0].Translation == "精确" && fallbackTranslation.Lines[2].Translation == "补齐",
+    "Structured fallback fills gaps without replacing an existing translation");
 var longTail=DangoMusic.Desktop.KugouLyricsCache.ParseText("[1000,260000]<0,400,0>测<400,600,0>试");
 var bounded=DangoMusic.Desktop.KugouLyricsCache.FitToDuration(longTail,10000);
 Check(bounded.Lines.Count==1&&bounded.Lines[0].DurationMs==9000,"Repair excessive final KRC hold using player duration");
@@ -172,3 +185,8 @@ Check(Alpha(reveal212,1,10200)>0&&Alpha(reveal212,2,11899)==0,"Preserve long hel
 Check(Alpha(reveal212,2,11950)>0&&Alpha(reveal212,3,11950)==0,"Third character uses original YRC time");
 Check(LyricsTimeline.Parse(null,"[1000,1000](1000,1000,0)风(轻)").Lines[0].Text=="风(轻)","Raw parser preserves parentheses in displayed lyrics");
 Console.WriteLine($"Including raw 2.1.2 YRC: {checks}");
+if (!args.Contains("--offline-only"))
+{
+    await KugouApiChecks.Run(Check);
+    Console.WriteLine($"API regression assertions: {checks}");
+}

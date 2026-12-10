@@ -16,7 +16,7 @@ namespace PeakDangoMusic;
 [DefaultExecutionOrder(1000)]
 public sealed class Plugin : BaseUnityPlugin
 {
-	internal const string Version = "2.4.7";
+	internal const string Version = "2.4.9";
 
 	internal MusicSettings Settings;
 
@@ -37,6 +37,7 @@ public sealed class Plugin : BaseUnityPlugin
 	private ScreenLyrics screen;
 
 	private CinematicLyrics cinematicLyrics;
+	private readonly CinematicUi cinematicUi = new();
 
 	private FoliaView folia;
 
@@ -63,6 +64,7 @@ public sealed class Plugin : BaseUnityPlugin
 	internal static Plugin? Instance { get; private set; }
 
 	internal bool BlocksPlayerInput => window?.BlocksPlayerInput ?? false;
+	internal bool CinematicUiHidden => cinematicUi.Hidden;
 
 	internal string LyricDisplayStatus { get; private set; } = "歌词显示：等待游戏场景";
 
@@ -140,7 +142,7 @@ public sealed class Plugin : BaseUnityPlugin
 			UiKit.ApplyAppearance(Settings.ThemeColor.Value, Settings.InterfaceTextColor.Value);
 			return;
 		}
-		if (args.ChangedSetting == Settings.LyricColor)
+		if (args.ChangedSetting == Settings.LyricColor || args.ChangedSetting == Settings.TranslationOpacity)
 			return;
 		Renderer?.Invalidate();
 		folia?.Invalidate();
@@ -154,7 +156,8 @@ public sealed class Plugin : BaseUnityPlugin
 	}
 
 	private bool queuedOpen;
-	internal enum CameraBinding { None, Perspective, Cinematic }
+	private int shortcutCaptureFrame = -1;
+	internal enum CameraBinding { None, Perspective, Cinematic, PreviousTrack, NextTrack }
 	internal CameraBinding RecordingCameraBinding { get; set; }
 
 	private static bool IsCameraKey(Key key, int keyCount) =>
@@ -183,12 +186,17 @@ public sealed class Plugin : BaseUnityPlugin
 		else if (keyboard != null)
 		{
 			var keys = keyboard.allKeys;
-			bool perspective = RecordingCameraBinding == CameraBinding.Perspective;
-			var binding = perspective ? Settings.PerspectiveKey : Settings.CinematicKey;
-			Key other = (perspective ? Settings.CinematicKey : Settings.PerspectiveKey).Value;
+			var binding = RecordingCameraBinding switch
+			{
+				CameraBinding.Perspective => Settings.PerspectiveKey,
+				CameraBinding.Cinematic => Settings.CinematicKey,
+				CameraBinding.PreviousTrack => Settings.PreviousTrackKey,
+				_ => Settings.NextTrackKey
+			};
+			var others = new[] { Settings.PerspectiveKey, Settings.CinematicKey, Settings.PreviousTrackKey, Settings.NextTrackKey };
 			foreach (KeyControl control in keys)
 			{
-				if (!control.wasPressedThisFrame || control.keyCode == other ||
+				if (!control.wasPressedThisFrame || others.Any(other => other != binding && other.Value == control.keyCode) ||
 					!IsCameraKey(control.keyCode, keys.Count)) continue;
 				binding.Value = control.keyCode;
 				RecordingCameraBinding = CameraBinding.None;
@@ -206,6 +214,17 @@ public sealed class Plugin : BaseUnityPlugin
 	}
 
     internal void QueueOpenPlayer()=>queuedOpen=true;
+
+	private void TryTrackShortcut(Keyboard? keyboard)
+	{
+		if (keyboard == null || !Application.isFocused || shortcutCaptureFrame == Time.frameCount) return;
+		Key previous = Settings.PreviousTrackKey.Value, next = Settings.NextTrackKey.Value;
+		if (IsCameraKey(previous, keyboard.allKeys.Count) && keyboard[previous].wasPressedThisFrame)
+			Hub.Next(-1);
+		else if (IsCameraKey(next, keyboard.allKeys.Count) && keyboard[next].wasPressedThisFrame)
+			Hub.Next(1);
+	}
+
 	private void Update()
 	{
         if(queuedOpen){queuedOpen=false;window.Show(null);}
@@ -223,12 +242,14 @@ public sealed class Plugin : BaseUnityPlugin
 		}
 
         bool capturing = UpdateCameraBinding(current, flag);
+        if (capturing) shortcutCaptureFrame = Time.frameCount;
         bool hideMini = current != null && current.backslashKey.wasPressedThisFrame;
         bool togglePlayer = current != null && current.rightShiftKey.wasPressedThisFrame;
         if(current==null){try{hideMini=Input.GetKeyDown(KeyCode.Backslash);togglePlayer=Input.GetKeyDown(KeyCode.RightShift);}catch(Exception){}}
         if(!capturing && !IsTyping()){
             if(togglePlayer){if(window.Open)window.Close();else window.Show(null);}
             if(hideMini)window.ToggleMini();
+            if (!window.Open) TryTrackShortcut(current);
             Key key = Settings.PerspectiveKey.Value;
             if (!window.Open && current != null && Cursor.lockState == CursorLockMode.Locked &&
                 IsCameraKey(key, current.allKeys.Count) && current[key].wasPressedThisFrame &&
@@ -371,6 +392,7 @@ public sealed class Plugin : BaseUnityPlugin
             camera == null)
         {
             Perspective.ClearView();
+            cinematicUi.Restore();
             worldComments.Reset();
             TickLyrics();
             return;
@@ -382,6 +404,7 @@ public sealed class Plugin : BaseUnityPlugin
             keyboard[key].wasPressedThisFrame;
         Pose view = Perspective.UpdateView(camera, player, GetIdleCameraBlock(player), Settings.IdleCameraSeconds.Value,
             Settings.IdleCameraEnabled.Value, toggle);
+        if (!Perspective.IdleCameraActive) cinematicUi.Restore();
         // Place and face lyrics using the current shot, then restore the gameplay camera.
         if (Perspective.IdleCameraActive)
         {
@@ -397,11 +420,14 @@ public sealed class Plugin : BaseUnityPlugin
             worldComments.Tick(view, scene.handle, Aggregate.PlayingTrack);
         else
             worldComments.Reset();
+        if (Perspective.IdleCameraActive && harmony != null) cinematicUi.Hide(harmony);
 	}
 
     private void OnApplicationFocus(bool focused)
     {
-        if (!focused) Perspective?.ClearView(IdleCameraBlock.Background);
+        if (focused) return;
+        Perspective?.ClearView(IdleCameraBlock.Background);
+        cinematicUi.Restore();
     }
 
 	private void OnDisable()
@@ -411,13 +437,20 @@ public sealed class Plugin : BaseUnityPlugin
 		folia?.Suspend();
         Perspective?.ClearView();
         Perspective?.RestoreCamera();
+        cinematicUi.Restore();
         worldComments?.Reset();
 	}
 
 	private void OnGUI()
 	{
-		Hub?.DrawTitleEntry(window?.Open ?? false);
-		window?.Draw();
+		if (!cinematicUi.Hidden)
+		{
+			Hub?.DrawTitleEntry(window?.Open ?? false);
+			window?.Draw();
+			if (window?.Open == true && Event.current.type == EventType.KeyDown &&
+				GUIUtility.keyboardControl == 0 && !IsTyping())
+				TryTrackShortcut(Keyboard.current);
+		}
 		screen?.Draw();
 		folia?.Draw();
 		cinematicLyrics?.Draw(window?.Open ?? false);

@@ -28,6 +28,11 @@ internal sealed class FoliaView : IDisposable
 	private bool overlay;
 
 	private bool visible;
+	private string translatedLine = "";
+	private float translationProgress;
+	private Vector2 worldTranslationAnchor;
+	private Font? translationFont;
+	private GUIStyle? translationStyle;
 
 	private int anchorIndex = -1;
 
@@ -162,7 +167,18 @@ internal sealed class FoliaView : IDisposable
 			overlay = false;
 			return false;
 		}
-		int num2 = lineView.Get(state.Timeline, settings.SplitLines.Value).FindIndex(Math.Clamp(num.GetValueOrDefault() + settings.Offset.Value, 0L, Math.Max(0L, state.DurationMs)));
+		var timeline = lineView.Get(state.Timeline, settings.SplitLines.Value);
+		long position = Math.Clamp(num.GetValueOrDefault() + settings.Offset.Value, 0L, Math.Max(0L, state.DurationMs));
+		int num2 = timeline.FindIndex(position);
+		translatedLine = "";
+		if (settings.Translation.Value && num2 >= 0)
+		{
+			var line = timeline.Lines[num2];
+			long end = num2 + 1 < timeline.Lines.Count ? timeline.Lines[num2 + 1].StartMs :
+				Math.Min(state.DurationMs, line.StartMs + Math.Max(5000L, line.DurationMs));
+			if (position < end) translatedLine = line.Translation;
+			translationProgress = LyricLayout.Progress(position, line.StartMs, end);
+		}
 		if (num2 != anchorIndex || state.Key != anchorKey || leavingCinematic)
 		{
 			anchorIndex = num2;
@@ -215,8 +231,15 @@ internal sealed class FoliaView : IDisposable
 		root.transform.position = positionAnchor + LyricWeather.Drift(0.26f * settings.FoliaSize.Value);
 		root.transform.rotation = settings.FacePlayer.Value ? LyricPlacement.Face(positionAnchor, camera) :
 			(shot?.Orientation ?? orientation);
-		float num3 = Mathf.Clamp(settings.Distance.Value * 0.65f * settings.FoliaSize.Value, 1.5f, 18f);
-		root.transform.localScale = Vector3.one * (num3 / 960f);
+		float num3 = Mathf.Clamp(settings.Distance.Value * 0.65f * settings.FoliaSize.Value, 1.5f, 18f) / 960f;
+		var stageBounds = new Bounds(Vector3.zero, new Vector3(960f, 540f, 0f));
+		root.transform.localScale = Vector3.one * num3;
+		var fitted = LyricLayout.KeepInFrame(camera, root.transform, stageBounds, num3, 0.5f);
+		if (settings.AllowWalls.Value || !Physics.Linecast(camera.transform.position, fitted,
+			PlayerPerspective.TerrainMask, QueryTriggerInteraction.Ignore))
+			root.transform.position = fitted;
+		var stageBottom = camera.WorldToScreenPoint(root.transform.TransformPoint(Vector3.down * 270f));
+		worldTranslationAnchor = new Vector2(stageBottom.x, Mathf.Min(Screen.height * 0.82f, Screen.height - stageBottom.y));
 		canvas.worldCamera = camera;
 		image.texture = (Texture)(object)texture;
 		((Graphic)image).color = new Color((palette.IsDark && !settings.FoliaBackground.Value) ? 1f : settings.Brightness.Value, (palette.IsDark && !settings.FoliaBackground.Value) ? 1f : settings.Brightness.Value, (palette.IsDark && !settings.FoliaBackground.Value) ? 1f : settings.Brightness.Value, settings.FoliaOpacity.Value);
@@ -253,10 +276,11 @@ internal sealed class FoliaView : IDisposable
 	{
 		if (!((Object)(object)root != (Object)null))
 		{
-			root = new GameObject("DangoMusic Folia stage", new Type[2]
+			root = new GameObject("DangoMusic Folia stage", new Type[]
 			{
 				typeof(RectTransform),
-				typeof(Canvas)
+				typeof(Canvas),
+				typeof(CinematicLyricCanvas)
 			});
 			Object.DontDestroyOnLoad((Object)(object)root);
 			canvas = root.GetComponent<Canvas>();
@@ -289,7 +313,8 @@ internal sealed class FoliaView : IDisposable
 
 	internal void Draw()
 	{
-		if (!overlay || !visible || (Object)(object)texture == (Object)null || !client.Ready || (int)Event.current.type != 7)
+		if (!visible || texture == null || !client.Ready || Event.current.type != EventType.Repaint ||
+			(!overlay && (root == null || !root.activeSelf || string.IsNullOrWhiteSpace(translatedLine))))
 		{
 			return;
 		}
@@ -315,7 +340,11 @@ internal sealed class FoliaView : IDisposable
 				float num3 = (float)Screen.width * ((side == 0) ? 0.25f : 0.75f);
 				val = new Rect(Mathf.Clamp(num3 - num * 0.5f, 0f, Mathf.Max(0f, (float)Screen.width - num)), Mathf.Clamp((float)Screen.height * 0.39f - num2 * 0.5f, 0f, Mathf.Max(0f, (float)Screen.height - num2)), num, num2);
 			}
-			GUI.DrawTexture(val, (Texture)(object)texture, (ScaleMode)2, true);
+			if (overlay) GUI.DrawTexture(val, texture, ScaleMode.ScaleToFit, true);
+			var translationAnchor = overlay
+				? new Vector2(val.center.x, Mathf.Min(Screen.height * 0.82f, val.yMax))
+				: worldTranslationAnchor;
+			DrawTranslation(translationAnchor);
 		}
 		finally
 		{
@@ -326,9 +355,28 @@ internal sealed class FoliaView : IDisposable
 		}
 	}
 
+	private void DrawTranslation(Vector2 anchor)
+	{
+		if (string.IsNullOrWhiteSpace(translatedLine) || settings.TranslationOpacity.Value <= 0f) return;
+		translationFont ??= Font.CreateDynamicFontFromOSFont(new[] { "Microsoft YaHei", "Malgun Gothic", "Arial" }, 28);
+		translationStyle ??= new GUIStyle { font = translationFont, alignment = TextAnchor.UpperCenter, wordWrap = true };
+		translationStyle.fontSize = Mathf.RoundToInt(Mathf.Clamp(Screen.height * 0.019f * settings.FoliaFontScale.Value, 11f, 64f));
+		translationStyle.normal.textColor = Color.white;
+		float width = Screen.width * (overlay && settings.FoliaPlacement.Value == 2 ? 0.82f : 0.42f);
+		float x = Mathf.Clamp(anchor.x - width * 0.5f, Screen.width * 0.04f, Screen.width * 0.96f - width);
+		var content = new GUIContent(translatedLine);
+		float height = translationStyle.CalcHeight(content, width);
+		float y = Mathf.Min(anchor.y + 4f, LyricLayout.ScreenTop(Screen.height, height, translationProgress));
+		Color color = palette.Face;
+		color.a = settings.TranslationOpacity.Value * settings.FoliaOpacity.Value;
+		GUI.color = color;
+		GUI.Label(new Rect(x, y, width, height), content, translationStyle);
+	}
+
 	public void Dispose()
 	{
 		client.Dispose();
+		if (translationFont != null) Object.Destroy(translationFont);
 		if ((Object)(object)root != (Object)null)
 		{
 			Object.Destroy((Object)(object)root);

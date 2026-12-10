@@ -8,6 +8,7 @@ internal static class NumericReadout
 	internal const string Characters = "0123456789.-+ msHz";
 
 	private static Texture2D? atlas;
+	private static GUIStyle? fallbackStyle;
 
 	internal static void Draw(Rect rect, string text)
 	{
@@ -15,7 +16,33 @@ internal static class NumericReadout
 		{
 			return;
 		}
-		if ((Object)(object)atlas == (Object)null)
+		Color color = GUI.color;
+		try
+		{
+			if (!GUI.enabled)
+			{
+				GUI.color = new Color(color.r, color.g, color.b, color.a * 0.5f);
+			}
+			foreach (char character in text)
+			{
+				if (Characters.IndexOf(character) >= 0) continue;
+				fallbackStyle ??= new GUIStyle { alignment = TextAnchor.MiddleRight };
+				fallbackStyle.normal.textColor = Color.white;
+				fallbackStyle.fontSize = Mathf.Clamp(Mathf.FloorToInt(rect.width / text.Length * 1.4f), 1, 14);
+				GUI.Label(rect, text, fallbackStyle);
+				return;
+			}
+			DrawAtlas(rect, text);
+		}
+		finally
+		{
+			GUI.color = color;
+		}
+	}
+
+	private static void DrawAtlas(Rect rect, string text)
+	{
+		if (atlas == null)
 		{
 			using Stream stream = typeof(NumericReadout).Assembly.GetManifestResourceStream("PeakDangoMusic.NumericGlyphs.png") ?? throw new InvalidDataException("Missing numeric glyph atlas");
 			using MemoryStream memoryStream = new MemoryStream();
@@ -35,38 +62,22 @@ internal static class NumericReadout
 		float num2 = num * 1.8f;
 		float num3 = rect.xMax - num * (float)text.Length;
 		float num4 = rect.center.y - num2 * 0.5f;
-		Color color = GUI.color;
-		try
+		for (int i = 0; i < text.Length; i++)
 		{
-			if (!GUI.enabled)
-			{
-				GUI.color = new Color(color.r, color.g, color.b, color.a * 0.5f);
-			}
-			for (int i = 0; i < text.Length; i++)
-			{
-				int num5 = "0123456789.-+ msHz".IndexOf(text[i]);
-				if (num5 < 0)
-				{
-					throw new InvalidDataException("Unsupported numeric character: " + text[i]);
-				}
-				if (text[i] != ' ')
-				{
-					GUI.DrawTextureWithTexCoords(new Rect(num3 + (float)i * num, num4, num, num2), (Texture)(object)atlas, new Rect((float)num5 / (float)"0123456789.-+ msHz".Length, 0f, 1f / (float)"0123456789.-+ msHz".Length, 1f), true);
-				}
-			}
-		}
-		finally
-		{
-			GUI.color = color;
+			if (text[i] == ' ') continue;
+			int cell = Characters.IndexOf(text[i]);
+			GUI.DrawTextureWithTexCoords(new Rect(num3 + i * num, num4, num, num2), atlas,
+				new Rect((float)cell / Characters.Length, 0f, 1f / Characters.Length, 1f), true);
 		}
 	}
 
 	internal static void Dispose()
 	{
-		if ((Object)(object)atlas != (Object)null)
+		if (atlas != null)
 		{
-			Object.Destroy((Object)(object)atlas);
+			Object.Destroy(atlas);
 		}
 		atlas = null;
+		fallbackStyle = null;
 	}
 }

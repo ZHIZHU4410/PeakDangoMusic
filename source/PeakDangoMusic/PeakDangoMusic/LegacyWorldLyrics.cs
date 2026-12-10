@@ -29,6 +29,7 @@ internal sealed class LegacyWorldLyrics : IDisposable
 	private TextMesh? translation;
 
 	private Vector3 viewport;
+	private Vector3 worldAnchor;
 
 	private Quaternion orientation;
 
@@ -217,6 +218,7 @@ internal sealed class LegacyWorldLyrics : IDisposable
 			root.transform.position = camera.ViewportToWorldPoint(viewport);
 			root.SetActive(settings.AllowWalls.Value || !Physics.Linecast(((Component)camera).transform.position, root.transform.position, LayerMask.GetMask(new string[2] { "Map", "Terrain" }), (QueryTriggerInteraction)1));
 		}
+		else root.transform.position = worldAnchor;
 		palette.Update((Vector2)(camera.WorldToViewportPoint(root.transform.position)));
 		foreach (Material material in materials)
 		{
@@ -230,7 +232,24 @@ internal sealed class LegacyWorldLyrics : IDisposable
 		translation.characterSize = 0.029f * num5;
 		Vector3 drift = root.transform.InverseTransformVector(LyricWeather.Drift(0.22f * settings.FontSize.Value));
 		original.transform.localPosition = drift;
-		translation.transform.localPosition = drift + new Vector3(0f, -0.55f * num5, 0f);
+		Bounds originalBounds = original.GetComponent<MeshRenderer>().localBounds;
+		originalBounds.center += drift;
+		Bounds layout = originalBounds;
+		if (!string.IsNullOrWhiteSpace(translation.text))
+		{
+			Bounds translated = translation.GetComponent<MeshRenderer>().localBounds;
+			Vector3 offset = drift;
+			offset.y = originalBounds.min.y - translated.max.y - 0.09f * num5;
+			translation.transform.localPosition = offset;
+			translated.center += offset;
+			layout.Encapsulate(translated);
+		}
+		root.transform.localScale = Vector3.one;
+		Vector3 fitted = LyricLayout.KeepInFrame(camera, root.transform, layout, 1f,
+			LyricLayout.Progress(num2, line.StartMs, end));
+		if (settings.AllowWalls.Value || !Physics.Linecast(camera.transform.position, fitted,
+			PlayerPerspective.TerrainMask, QueryTriggerInteraction.Ignore))
+			root.transform.position = fitted;
 		var weather = LyricWeatherGraphic.Prepare(weatherGraphic, original.transform, false, 1f);
 		if (weather != null)
 		{
@@ -244,7 +263,7 @@ internal sealed class LegacyWorldLyrics : IDisposable
 		paintAt = Time.unscaledTime + 0.05f;
 		StringBuilder stringBuilder = new StringBuilder();
 		int num6 = 0;
-		for (int i = 0; i < animation.Graphemes.Count && i < 160; i++)
+		for (int i = 0; i < animation.Graphemes.Count; i++)
 		{
 			LyricGrapheme lyricGrapheme = animation.Graphemes[i];
 			LyricGlyphFrame lyricGlyphFrame = animation.Sample(i, num2, Time.unscaledTime, settings.Pop.Value || mode == 2, settings.Wiggle.Value, settings.Frequency.Value, settings.Amount.Value);
@@ -270,7 +289,9 @@ internal sealed class LegacyWorldLyrics : IDisposable
 			lastPaint = text2;
 		}
 		translation.text = (settings.Translation.Value ? Wrap(lyricsLine.Translation, 32) : "");
-		translation.color = palette.Face;
+		Color translatedColor = palette.Face;
+		translatedColor.a *= settings.TranslationOpacity.Value;
+		translation.color = translatedColor;
 	}
 
 	private void Place(Camera camera)
@@ -290,6 +311,7 @@ internal sealed class LegacyWorldLyrics : IDisposable
 				root.transform.rotation = orientation;
 				root.SetActive(true);
 				viewport = item;
+				worldAnchor = val;
 				repositionAt = Time.unscaledTime + 0.08f;
 				return;
 			}
@@ -308,10 +330,15 @@ internal sealed class LegacyWorldLyrics : IDisposable
 		StringBuilder stringBuilder = new StringBuilder();
 		TextElementEnumerator textElementEnumerator = StringInfo.GetTextElementEnumerator(text);
 		int num = 0;
-		int num2 = 0;
-		while (textElementEnumerator.MoveNext() && num2++ < 160)
+		while (textElementEnumerator.MoveNext())
 		{
 			string text2 = (string)textElementEnumerator.Current;
+			if (text2.Contains('\n') || text2.Contains('\r'))
+			{
+				stringBuilder.Append('\n');
+				num = 0;
+				continue;
+			}
 			if (num >= width)
 			{
 				stringBuilder.Append('\n');

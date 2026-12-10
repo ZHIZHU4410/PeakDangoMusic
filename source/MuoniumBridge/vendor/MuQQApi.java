@@ -539,13 +539,9 @@ public final class MuQQApi {
         if (json == null) {
             return new Lyric("", null, null, new ArrayList<>());
         }
-        // 请求带 nobase64=1：响应是明文 LRC，不走 Base64 解码（实测 2026-11-02，
-        // 探针拿到 [ti:晴天] 明文头）。decodeBase64 只留给未带该参数的调用形态。
-        String lrc = textField(json, "lyric");
-        if (lrc == null) lrc = decodeBase64Field(json, "lyric");
+        String lrc = lyricField(json, "lyric");
         if (lrc == null) lrc = "";
-        String trans = textField(json, "trans");
-        if (trans == null) trans = decodeBase64Field(json, "trans");
+        String trans = lyricField(json, "trans");
         return new Lyric(lrc, trans, null, LyricParser.INSTANCE.parse(lrc, trans, null));
     }
 
@@ -557,15 +553,17 @@ public final class MuQQApi {
         return (raw == null || raw.isBlank()) ? null : raw;
     }
 
-    /** Base64 形态兜底解码（未带 nobase64 参数的响应）；失败返回 null。 */
-    private static String decodeBase64Field(JsonObject json, String field) {
+    /** 部分响应即使请求明文，也会单独对译文使用 Base64。 */
+    static String lyricField(JsonObject json, String field) {
         String raw = textField(json, field);
-        if (raw == null) return null;
+        if (raw == null || raw.contains("[")) return raw;
         try {
-            return new String(Base64.getDecoder().decode(raw), StandardCharsets.UTF_8);
+            String decoded = new String(Base64.getDecoder().decode(raw.strip()), StandardCharsets.UTF_8);
+            if (decoded.stripLeading().startsWith("[") || decoded.startsWith("\uFEFF[")) return decoded;
         } catch (IllegalArgumentException e) {
-            return null;
+            // Plain lyric data is still passed to the parser.
         }
+        return raw;
     }
 
 

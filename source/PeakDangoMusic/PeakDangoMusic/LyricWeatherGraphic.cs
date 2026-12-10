@@ -30,7 +30,7 @@ internal sealed class LyricWeatherGraphic : MaskableGraphic
         {
             if (!hasCanvas)
             {
-                var stage = new GameObject("Lyric weather canvas", typeof(RectTransform), typeof(Canvas));
+                var stage = new GameObject("Lyric weather canvas", typeof(RectTransform), typeof(Canvas), typeof(CinematicLyricCanvas));
                 stage.transform.SetParent(parent, false);
                 stage.GetComponent<Canvas>().renderMode = RenderMode.WorldSpace;
                 parent = stage.transform;

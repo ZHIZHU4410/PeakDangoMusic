@@ -102,7 +102,7 @@ public final class MuNeteaseApi {
 
     public Lyric getLyric(Track track) {
         Map<String, String> params = linkedStr("id", track.getId(), "lv", "-1",
-                "kv", "-1", "tv", "-1", "yv", "-1");
+                "kv", "-1", "tv", "-1", "yv", "-1", "ytv", "-1");
         JsonObject data = weapi("/weapi/song/lyric", params);
         String lrc = "";
         JsonObject lrcObj = JsonExt.objOrNull(data, "lrc");
@@ -114,6 +114,12 @@ public final class MuNeteaseApi {
         if (tObj != null && tObj.get("lyric") != null && !tObj.get("lyric").isJsonNull()) {
             String value = tObj.get("lyric").getAsString();
             if (!value.isBlank()) tlyric = value;
+        }
+        if (tlyric == null) {
+            JsonObject timedTranslation = JsonExt.objOrNull(data, "ytlrc");
+            if (timedTranslation != null && timedTranslation.has("lyric") && !timedTranslation.get("lyric").isJsonNull()) {
+                tlyric = timedTranslation.get("lyric").getAsString();
+            }
         }
         String yrc = null;
         JsonObject yObj = JsonExt.objOrNull(data, "yrc");

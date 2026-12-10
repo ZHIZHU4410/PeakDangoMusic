@@ -17,7 +17,10 @@ internal sealed class GdMusicApi : IDisposable
 {
 	internal sealed record Track(string Id, string Title, string Artist, string Album, string LyricId, string Source, string Cover = "");
 
-	internal sealed record Resolved(Track Track, string Url, LyricsTimeline Lyrics, string Note, string Format);
+	internal sealed record Resolved(Track Track, string Url, LyricsTimeline Lyrics, string Note, string Format)
+	{
+		internal Task<LyricsTimeline>? PendingLyrics { get; init; }
+	}
 
 	internal static readonly string[] Keys = new string[10] { "netease", "joox", "bilibili", "kuwo", "tencent", "tidal", "qobuz", "apple", "ytmusic", "spotify" };
 
@@ -143,7 +146,7 @@ internal sealed class GdMusicApi : IDisposable
     internal static string AudioFormat(string format, Uri uri) =>
         (string.IsNullOrWhiteSpace(format) ? Path.GetExtension(uri.AbsolutePath) : format).Trim().TrimStart('.').ToLowerInvariant();
 
-	internal async Task<Resolved> Resolve(Track track, int bitrate, CancellationToken ct)
+	internal async Task<Resolved> Resolve(Track track, int bitrate, CancellationToken ct, bool deferLyrics = false)
 	{
 		string url = "";
 		string format = "";
@@ -165,22 +168,35 @@ internal sealed class GdMusicApi : IDisposable
 		{
 			throw new InvalidOperationException("平台未返回播放地址，请换一首歌曲或音源");
 		}
-		LyricsTimeline lyrics = LyricsTimeline.Empty;
-		string note = "";
-		if (track.LyricId.Length > 0)
-		{
-			try
-			{
-				JToken val2 = await Get(track.Source, "types=lyric&id=" + Uri.EscapeDataString(track.LyricId), ct).ConfigureAwait(continueOnCapturedContext: false);
-				lyrics = LyricsTimeline.Parse((string)val2[(object)"lyric"], null, (string)val2[(object)"tlyric"]);
-			}
-			catch (Exception ex) when (!(ex is OperationCanceledException))
-			{
-				note = DiagnosticLog.Report("GD聚合音乐", "读取同步歌词", ex, "GdMusicApi.cs", 78);
-			}
-		}
-		return new Resolved(track, url, lyrics, note, format);
+		var pending = ReadLyrics(track, ct);
+		return deferLyrics && !pending.IsCompletedSuccessfully
+			? new Resolved(track, url, LyricsTimeline.Empty, "", format) { PendingLyrics = pending }
+			: new Resolved(track, url, await pending.ConfigureAwait(false), "", format);
 	}
+
+	private async Task<LyricsTimeline> ReadLyrics(Track track, CancellationToken ct)
+	{
+		string id = string.IsNullOrWhiteSpace(track.LyricId) ? track.Id : track.LyricId;
+		if (string.IsNullOrWhiteSpace(id)) return LyricsTimeline.Empty;
+		try
+		{
+			JToken data = await Get(track.Source, "types=lyric&id=" + Uri.EscapeDataString(id), ct).ConfigureAwait(false);
+			return LyricsTimeline.Parse(LyricText(data["lyric"] ?? data["lrc"]), LyricText(data["yrc"]),
+				LyricText(data["tlyric"]) ?? LyricText(data["trans"]) ?? LyricText(data["translation"]) ?? LyricText(data["ytlrc"]));
+		}
+		catch (Exception ex) when (ex is not OperationCanceledException)
+		{
+			DiagnosticLog.Report("GD聚合音乐", "读取同步歌词", ex, "GdMusicApi.cs", 78);
+			return LyricsTimeline.Empty;
+		}
+	}
+
+	private static string? LyricText(JToken? node) => node switch
+	{
+		JObject item => LyricText(item["lyric"]),
+		JValue { Type: JTokenType.String, Value: string text } when !string.IsNullOrWhiteSpace(text) => text,
+		_ => null
+	};
 
 	public void Dispose()
 	{

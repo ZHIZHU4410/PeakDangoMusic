@@ -755,7 +755,8 @@ public static class MusicPanel
 			plugin.Notice = "已恢复原项目歌词默认参数；播放器连接设置保留。";
 		}
 		GUILayout.Label("默认在左右两侧生成，固定世界位置；缩放1、距离10、散布30°。", hint, Array.Empty<GUILayoutOption>());
-		Toggle("显示播放器汉化歌词（扩展，默认关）", settings.Translation);
+		Toggle("显示译文", settings.Translation);
+		Slider("译文不透明度", settings.TranslationOpacity, 0f, 1f, "P0");
 		Toggle("自动拆分合并歌词", settings.SplitLines);
 		Toggle("智能防离屏（原项目默认关）", settings.Smart);
 		Toggle("固定跟随视角（扩展，默认关）", settings.Follow);
