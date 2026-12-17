@@ -334,7 +334,7 @@ internal sealed class WorldLyrics : IDisposable
 			current = Spawn(lyricsLine, endMs, camera, shot);
 		}
 		else if (!shot.HasValue && current != null && (leavingCinematic ||
-			(value != 2 && !settings.Follow.Value && settings.Smart.Value && Time.unscaledTime >= retargetAt && NearEdge(current, camera))))
+			(value != 2 && !settings.Follow.Value && settings.ReanchorLyrics && Time.unscaledTime >= retargetAt && NearEdge(current, camera))))
 		{
 			Place(current, camera);
 			retargetAt = Time.unscaledTime + 0.08f;

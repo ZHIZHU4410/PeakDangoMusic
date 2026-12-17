@@ -42,13 +42,18 @@ internal static class LyricLayout
             min = Vector2.Min(min, projected);
             max = Vector2.Max(max, projected);
         }
-        var viewer = camera.WorldToViewportPoint(LyricPlacement.Viewer(camera));
-        bool viewerVisible = viewer.z > camera.nearClipPlane && viewer.x >= 0f && viewer.x <= 1f &&
-            viewer.y >= 0f && viewer.y <= 1f;
-        float subject = viewerVisible ? viewer.x : 0.5f;
-        float x = EdgeShift(anchor.x, min.x, max.x, subject);
         float bottom = ViewportMargin - min.y, top = 1f - ViewportMargin - max.y;
-        float y = bottom <= top ? Mathf.Clamp(0f, bottom, top) : Mathf.Lerp(top, bottom, progress);
+        float x = 0f;
+        float y = Mathf.Max(0f, bottom - top) * (progress - 0.5f);
+        if (settings.LyricEdgeCorrection.Value)
+        {
+            var viewer = camera.WorldToViewportPoint(LyricPlacement.Viewer(camera));
+            bool viewerVisible = viewer.z > camera.nearClipPlane && viewer.x >= 0f && viewer.x <= 1f &&
+                viewer.y >= 0f && viewer.y <= 1f;
+            float subject = viewerVisible ? viewer.x : 0.5f;
+            x = EdgeShift(anchor.x, min.x, max.x, subject);
+            y = bottom <= top ? Mathf.Clamp(0f, bottom, top) : Mathf.Lerp(top, bottom, progress);
+        }
         if (x == 0f && y == 0f) return;
 
         Vector3 fitted = camera.ViewportToWorldPoint(anchor + new Vector3(x, y));

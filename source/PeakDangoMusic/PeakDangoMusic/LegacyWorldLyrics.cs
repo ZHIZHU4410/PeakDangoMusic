@@ -198,7 +198,7 @@ internal sealed class LegacyWorldLyrics : IDisposable
 		{
 			Place(camera);
 		}
-		else if (!shot.HasValue && mode != 2 && !settings.Follow.Value && settings.Smart.Value && Time.unscaledTime >= repositionAt)
+		else if (!shot.HasValue && mode != 2 && !settings.Follow.Value && settings.ReanchorLyrics && Time.unscaledTime >= repositionAt)
 		{
 			Vector3 val = camera.WorldToViewportPoint(worldAnchor);
 			if (val.z <= camera.nearClipPlane || val.x < 0f || val.x > 1f || val.y < 0f || val.y > 1f)

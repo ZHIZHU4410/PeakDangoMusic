@@ -218,7 +218,7 @@ internal sealed class FoliaView : IDisposable
 		{
 			anchor = camera.ViewportToWorldPoint(viewport);
 		}
-		if (!shot.HasValue && !settings.Follow.Value && settings.Smart.Value)
+		if (!shot.HasValue && !settings.Follow.Value && settings.ReanchorLyrics)
 		{
 			Vector3 val = camera.WorldToViewportPoint(anchor);
 			if (val.z <= camera.nearClipPlane || val.x < 0f || val.x > 1f || val.y < 0f || val.y > 1f)

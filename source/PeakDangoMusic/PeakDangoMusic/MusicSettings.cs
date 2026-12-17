@@ -29,6 +29,9 @@ internal sealed class MusicSettings
 	internal readonly ConfigEntry<bool> BehindPlayer;
 
 	internal readonly ConfigEntry<bool> Smart;
+	internal readonly ConfigEntry<bool> LyricEdgeCorrection;
+
+	internal bool ReanchorLyrics => LyricEdgeCorrection.Value && Smart.Value;
 
 	internal readonly ConfigEntry<bool> Follow;
 
@@ -199,7 +202,8 @@ internal sealed class MusicSettings
 		Distance = config.Bind<float>("显示", "歌词距离", 10f, new ConfigDescription("对应原项目Distance：3–40，默认10。", (AcceptableValueBase)(object)new AcceptableValueRange<float>(3f, 40f), Array.Empty<object>()));
 		Spread = config.Bind<float>("显示", "左右散布角", 30f, new ConfigDescription("对应原项目Spread：0–60度，默认30；在左右两侧交替生成。", (AcceptableValueBase)(object)new AcceptableValueRange<float>(0f, 60f), Array.Empty<object>()));
 		Follow = config.Bind<bool>("显示", "跟随视角", false, "PEAK扩展：固定跟随相机的两侧位置，默认关闭，避免替代原项目世界漂浮行为。");
-		Smart = config.Bind<bool>("显示", "智能防离屏", false, "对应原项目Stay on screen，默认关闭；开启后提前接续到侧面，保留演唱进度。");
+		LyricEdgeCorrection = config.Bind("显示", "歌词边缘微移", true, "开启后，悬浮歌词在画面边缘小幅调整位置。关闭后，固定在世界中的歌词会自然移出画面。");
+		Smart = config.Bind<bool>("显示", "智能防离屏", false, "需要开启歌词边缘微移。歌词落点移出画面时，从同侧接续当前歌词。");
 		FacePlayer = config.Bind<bool>("显示", "始终朝向玩家", true, "对应原项目Face player，默认开启。");
 		KeepAway = config.Bind<bool>("显示", "靠近时后退", true, "对应原项目Keep away，默认开启，维持距离设置的60%为最小间距。");
 		AboveGround = config.Bind<bool>("显示", "保持视线以上", false, "对应原项目Above ground，默认关闭；开启时最低为相机下方0.5单位。");
@@ -240,6 +244,7 @@ internal sealed class MusicSettings
 		Distance.Value = 10f;
 		Spread.Value = 30f;
 		Follow.Value = false;
+		LyricEdgeCorrection.Value = false;
 		Smart.Value = false;
 		FacePlayer.Value = true;
 		KeepAway.Value = true;

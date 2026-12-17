@@ -758,11 +758,15 @@ public static class MusicPanel
 		Toggle("显示译文", settings.Translation);
 		Slider("译文不透明度", settings.TranslationOpacity, 0f, 1f, "P0");
 		Toggle("自动拆分合并歌词", settings.SplitLines);
+		Toggle("歌词边缘微移", settings.LyricEdgeCorrection);
+		GUILayout.Label("关闭后，固定在世界中的歌词会自然移出画面。", hint, Array.Empty<GUILayoutOption>());
+		bool enabled = GUI.enabled;
+		GUI.enabled = enabled && settings.LyricEdgeCorrection.Value;
 		Toggle("智能防离屏（原项目默认关）", settings.Smart);
+		GUI.enabled = enabled;
 		Toggle("固定跟随视角（扩展，默认关）", settings.Follow);
 		GUILayout.Space(12f);
 		Toggle("昼夜自动字色（白天深／夜晚浅）", settings.AutoDayNight);
-		bool enabled = GUI.enabled;
 		GUI.enabled = enabled && !settings.AutoDayNight.Value;
 		Toggle("手动使用深色字（关闭为浅色）", settings.ManualDark);
 		GUI.enabled = enabled;

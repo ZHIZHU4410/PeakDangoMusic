@@ -81,7 +81,7 @@ internal sealed class CinematicLyrics : IDisposable
                 Position(camera, 0.5f, 0.55f, depth) ?? camera.ViewportToWorldPoint(new Vector3(side, 0.59f, depth));
             orientation = LyricPlacement.Face(anchor, camera);
         }
-        else
+        else if (settings.LyricEdgeCorrection.Value)
         {
             Vector3 view = camera.WorldToViewportPoint(anchor);
             if (view.z < 1.25f || view.x < 0.22f || view.x > 0.78f || view.y < 0.28f || view.y > 0.75f)

@@ -16,7 +16,7 @@ namespace PeakDangoMusic;
 [DefaultExecutionOrder(1000)]
 public sealed class Plugin : BaseUnityPlugin
 {
-	internal const string Version = "2.4.9";
+	internal const string Version = "2.4.11";
 
 	internal MusicSettings Settings;
 
@@ -142,7 +142,8 @@ public sealed class Plugin : BaseUnityPlugin
 			UiKit.ApplyAppearance(Settings.ThemeColor.Value, Settings.InterfaceTextColor.Value);
 			return;
 		}
-		if (args.ChangedSetting == Settings.LyricColor || args.ChangedSetting == Settings.TranslationOpacity)
+		if (args.ChangedSetting == Settings.LyricColor || args.ChangedSetting == Settings.TranslationOpacity ||
+			args.ChangedSetting == Settings.LyricEdgeCorrection)
 			return;
 		Renderer?.Invalidate();
 		folia?.Invalidate();
