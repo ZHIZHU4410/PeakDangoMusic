@@ -1,6 +1,6 @@
 # 源码与许可证
 
-2.4.11 完整安装包包含运行组件、安装脚本和文档。对应源码在项目工作区的 `source` 目录，可按 README 中的步骤构建。
+2.4.12 完整安装包包含运行组件、安装脚本和文档。对应源码在项目工作区的 `source` 目录，可按 README 中的步骤构建。
 
 - source/PeakDangoMusic：2026-11-18合并用户提供的跨电脑2.3.0 C#工程，包含DangoMusic.Core、DangoMusic.Diagnostics、PeakDangoMusic子目录与嵌入素材；PEAK主界面、播放引擎、加密账号存储及原有Dango/Folia接入。
 - source/MuoniumBridge：上游原生服务、各平台适配与LX沙箱、PEAK私有stdio协议、依赖锁定和可复现构建脚本。第三方Rhino/Closure对应源码获取地址及许可见NOTICE.md。

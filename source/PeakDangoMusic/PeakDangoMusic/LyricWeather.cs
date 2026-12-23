@@ -25,7 +25,7 @@ internal static class LyricWeather
     internal static void Tick(bool enabled, string weather, float intensity, float shelter, Vector3 direction, float dt)
     {
         var player = Character.localCharacter;
-        if (!enabled || player == null || player.data.dead || SceneManager.GetActiveScene().name == "Title")
+        if (!enabled || player == null || player.data == null || player.data.dead || SceneManager.GetActiveScene().name == "Title")
         {
             wind = snow = rain = fire = 0f;
             nearFire = false;

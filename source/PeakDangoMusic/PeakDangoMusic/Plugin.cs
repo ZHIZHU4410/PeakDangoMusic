@@ -16,7 +16,7 @@ namespace PeakDangoMusic;
 [DefaultExecutionOrder(1000)]
 public sealed class Plugin : BaseUnityPlugin
 {
-	internal const string Version = "2.4.11";
+	internal const string Version = "2.4.12";
 
 	internal MusicSettings Settings;
 
@@ -368,7 +368,8 @@ public sealed class Plugin : BaseUnityPlugin
             input.interactIsPressed || input.interactWasPressed || input.usePrimaryIsPressed || input.usePrimaryWasPressed ||
             input.useSecondaryIsPressed || input.useSecondaryWasPressed || input.crouchIsPressed || input.crouchWasPressed ||
             input.dropWasPressed || input.pauseWasPressed || input.emoteIsPressed || input.pingWasPressed ||
-            input.selectBackpackWasPressed || input.selectSlotForwardWasPressed || input.selectSlotBackwardWasPressed ||
+            CharacterInput.action_selectBackpack?.WasPressedThisFrame() == true ||
+            input.selectSlotForwardWasPressed || input.selectSlotBackwardWasPressed ||
             Mathf.Abs(input.scrollInput) > 0.01f;
     }
 
@@ -389,7 +390,7 @@ public sealed class Plugin : BaseUnityPlugin
         var camera = Perspective.GameplayCamera;
         var player = Character.localCharacter;
         var scene = SceneManager.GetActiveScene();
-        if (scene.name == "Title" || player == null || player.data.dead || player.data.fullyPassedOut ||
+        if (scene.name == "Title" || player == null || player.data == null || player.data.dead || player.data.fullyPassedOut ||
             camera == null)
         {
             Perspective.ClearView();

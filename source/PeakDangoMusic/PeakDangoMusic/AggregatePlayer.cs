@@ -64,7 +64,8 @@ internal sealed class AggregatePlayer : IDisposable
     private float nextPrune;
     private long nextMix;
     private int[]? continuation;
-    private (float Gain, float Pan, float Cutoff, float Dry, float Echo, float Rate, float Delay, float Feedback, bool LegacyEcho)? appliedMix;
+    private (float Gain, float Pan, float Cutoff, float Dry, float Echo, float Rate, float Delay, float Feedback,
+        bool LegacyEcho, bool SurroundEnabled, int SurroundStrength, int SurroundWidth, int SurroundDelayMs)? appliedMix;
 
     internal AggregatePlayer(Plugin plugin) => owner = plugin;
 
@@ -169,14 +170,19 @@ internal sealed class AggregatePlayer : IDisposable
         long now = MusicClock.Now;
         if (transport == null || now < nextMix) return;
         nextMix = now + 50;
+        var settings = owner.Settings;
         var mix = (Gain: Mathf.Clamp01(volume * AmbienceMix.MusicScale), Pan: AmbienceMix.Pan,
             Cutoff: AmbienceMix.Cutoff, Dry: AmbienceMix.DryGain, Echo: Mathf.Clamp01(AmbienceMix.EchoGain), Rate: AmbienceMix.Pitch,
-            Delay: AmbienceMix.EchoDelay, Feedback: AmbienceMix.EchoFeedback, LegacyEcho: AmbienceMix.LegacyEcho);
+            Delay: AmbienceMix.EchoDelay, Feedback: AmbienceMix.EchoFeedback, LegacyEcho: AmbienceMix.LegacyEcho,
+            SurroundEnabled: settings.SurroundEnabled.Value, SurroundStrength: settings.SurroundStrength.Value,
+            SurroundWidth: settings.SurroundWidth.Value, SurroundDelayMs: settings.SurroundDelayMs.Value);
         if (appliedMix == mix) return;
         appliedMix = mix;
         transport.Send(new { type = "mix", gain = mix.Gain, pan = mix.Pan,
             cutoff = mix.Cutoff, dry = mix.Dry, echo = mix.Echo, rate = mix.Rate, delay = mix.Delay,
-            feedback = mix.Feedback, legacyEcho = mix.LegacyEcho });
+            feedback = mix.Feedback, legacyEcho = mix.LegacyEcho,
+            surround = new { enabled = mix.SurroundEnabled, strength = mix.SurroundStrength / 100f,
+                width = mix.SurroundWidth / 100f, delayMs = mix.SurroundDelayMs } });
     }
 
     private void ReadAudioState()

@@ -2328,6 +2328,19 @@ internal sealed partial class MuoniumHub : IDisposable
 		GUILayout.EndHorizontal();
 	}
 
+	private void DrawSurroundSettings()
+	{
+		var settings = plugin.Settings;
+		SectionHeader("环绕音效", "为内置播放器添加立体声空间感，适合耳机和双声道音箱。");
+		if (ActionButton(settings.SurroundEnabled.Value ? "环绕音效 · 已开启" : "环绕音效 · 已关闭", 160f))
+			settings.SurroundEnabled.Value = !settings.SurroundEnabled.Value;
+		if (!settings.SurroundEnabled.Value) return;
+
+		settings.SurroundStrength.Value = (int)MiniSlider("环绕强度 %", settings.SurroundStrength.Value, 0, 60, 1);
+		settings.SurroundWidth.Value = (int)MiniSlider("环绕宽度 %", settings.SurroundWidth.Value, 0, 100, 1);
+		settings.SurroundDelayMs.Value = (int)MiniSlider("空间延迟 ms", settings.SurroundDelayMs.Value, 8, 32, 1);
+	}
+
 	private void Diagnostics()
     {
         SectionHeader("角色视角", "进入地图时使用第一人称。第二人称从角色前方回看，第三人称从背后跟随。");
@@ -2389,6 +2402,8 @@ internal sealed partial class MuoniumHub : IDisposable
 			plugin.Settings.MiniX.Value = 50f;
 			plugin.Settings.MiniY.Value = 14f;
 		}
+		GUILayout.Space(18f);
+		DrawSurroundSettings();
 		GUILayout.Space(18f);
 		SectionHeader("环境音效融合", "天气、迷雾、水下、狭窄地形、反重力和地图混响区会改变音乐听感，离开后逐渐恢复。");
 		Rect rectMix = GUILayoutUtility.GetRect(GUIContent.none, GUIStyle.none, new GUILayoutOption[3]

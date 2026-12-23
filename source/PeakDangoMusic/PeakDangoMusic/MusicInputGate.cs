@@ -23,7 +23,6 @@ internal static class MusicInputGate
 		__instance.selectSlotForwardWasPressed = false;
 		__instance.selectSlotBackwardWasPressed = false;
 		__instance.unselectSlotWasPressed = false;
-		__instance.selectBackpackWasPressed = false;
 		__instance.scrollBackwardWasPressed = false;
 		__instance.scrollForwardWasPressed = false;
 		__instance.scrollBackwardIsPressed = false;

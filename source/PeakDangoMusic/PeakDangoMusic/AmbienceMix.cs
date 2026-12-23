@@ -273,9 +273,16 @@ internal static class AmbienceMix
 	private static (string Kind, float Strength, Vector3 Direction) ReadWeather(Vector3? position, float now)
 	{
 		int scene = SceneManager.GetActiveScene().handle;
-		if (scene != weatherScene || now >= nextWeatherScan)
+		if (scene != weatherScene)
 		{
 			weatherScene = scene;
+			nextWeatherScan = 0f;
+			weatherSources = Array.Empty<(StormVisual, WindChillZone)>();
+		}
+		if (!position.HasValue) return ("", 0f, Vector3.zero);
+
+		if (now >= nextWeatherScan)
+		{
 			nextWeatherScan = now + 1.5f;
 			var sources = new List<(StormVisual, WindChillZone)>();
 			foreach (var visual in UnityEngine.Object.FindObjectsByType<StormVisual>(FindObjectsSortMode.None))
@@ -286,7 +293,6 @@ internal static class AmbienceMix
 			weatherSources = sources.ToArray();
 		}
 
-		if (!position.HasValue) return ("", 0f, Vector3.zero);
 		string bestKind = "";
 		float bestStrength = 0f;
 		WindChillZone? bestZone = null;

@@ -139,6 +139,10 @@ internal sealed class MusicSettings
 
 	internal readonly ConfigEntry<bool> LyricWeather;
 
+	internal readonly ConfigEntry<bool> SurroundEnabled;
+
+	internal readonly ConfigEntry<int> SurroundStrength, SurroundWidth, SurroundDelayMs;
+
 	internal readonly ConfigEntry<bool> AmbienceMix;
 
 	internal readonly ConfigEntry<bool> AmbienceLowPass;
@@ -224,6 +228,13 @@ internal sealed class MusicSettings
 		LyricColor = config.Bind<string>("外观", "歌词字色", "", "游戏内悬浮歌词的字色，#RRGGBB；留空跟随深/浅字色设置。");
 		MiniX = config.Bind<float>("外观", "小窗水平位置", 50f, new ConfigDescription("小窗（顶部胶囊）水平位置：0=最左，50=居中，100=最右。", (AcceptableValueBase)(object)new AcceptableValueRange<float>(0f, 100f), Array.Empty<object>()));
 		MiniY = config.Bind<float>("外观", "小窗距顶部", 14f, new ConfigDescription("小窗离屏幕上边的距离（虚拟 1080 高度下的像素）。", (AcceptableValueBase)(object)new AcceptableValueRange<float>(0f, 400f), Array.Empty<object>()));
+		SurroundEnabled = config.Bind("环绕音效", "启用环绕音效", false, "为内置播放器添加立体声空间效果。");
+		SurroundStrength = config.Bind("环绕音效", "环绕强度", 24,
+			new ConfigDescription("空间声在混音中的百分比。", new AcceptableValueRange<int>(0, 60)));
+		SurroundWidth = config.Bind("环绕音效", "环绕宽度", 80,
+			new ConfigDescription("空间声向左右两侧展开的百分比。", new AcceptableValueRange<int>(0, 100)));
+		SurroundDelayMs = config.Bind("环绕音效", "空间延迟", 16,
+			new ConfigDescription("空间声的起始延迟，单位毫秒。", new AcceptableValueRange<int>(8, 32)));
 		AmbienceMix = config.Bind<bool>("环境音效", "融合环境音", true, "根据天气、迷雾、水下、地形、反重力和地图混响调整音乐，离开后逐渐恢复。");
 		AmbienceLowPass = config.Bind<bool>("环境音效", "环境低通", true, "开启时，环境音效会按区域压低音乐的高频。");
 		AmbienceFloor = config.Bind<float>("环境音效", "压制强度", 1f, new ConfigDescription("1.0 为默认强度；越大压得越深、滤波越狠、回声越明显。", (AcceptableValueBase)(object)new AcceptableValueRange<float>(0.3f, 1.6f), Array.Empty<object>()));

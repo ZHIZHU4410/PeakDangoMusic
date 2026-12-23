@@ -19,7 +19,7 @@ internal static class AmbienceRegions
     private delegate bool PlanetQuery(Vector3 position, out Vector3 up, out float strength);
 
     private static readonly FieldInfo? SphereCharacters = AccessTools.Field(typeof(AntiSphere), "ACTIVE_CHARACTERS");
-    private static readonly Type? ForgeZones = AccessTools.TypeByName("PeakMapForge.Build.ForgeEffectZone");
+    private static readonly Type? ForgeZones = FindForgeZones();
     private static readonly GravityQuery? ForgeGravity = Bind<GravityQuery>("GravityFor",
         typeof(Character), typeof(float).MakeByRefType(), typeof(float).MakeByRefType());
     private static readonly PlanetQuery? ForgePlanet = Bind<PlanetQuery>("PlanetUp",
@@ -96,6 +96,19 @@ internal static class AmbienceRegions
             if (field != null && field.isActiveAndEnabled && field.PointInField(head)) return true;
         }
         return false;
+    }
+
+    private static Type? FindForgeZones()
+    {
+        // Query the exact optional type. Enumerating every type in unrelated mods can
+        // load missing dependencies and produce expensive ReflectionTypeLoadExceptions.
+        foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
+        {
+            if (assembly.IsDynamic) continue;
+            var type = assembly.GetType("PeakMapForge.Build.ForgeEffectZone", throwOnError: false);
+            if (type != null) return type;
+        }
+        return null;
     }
 
     private static T? Bind<T>(string name, params Type[] parameters) where T : Delegate

@@ -4,7 +4,7 @@ const buffers = new Map();
 const decoding = new Set();
 const emit = message => ipcRenderer.send('audio-state', message);
 let context, input, gain, filter, filtered, bypass, pan, dry, echo, delay, feedback, monitor, leftMeter, rightMeter;
-let legacyEcho, legacyWet;
+let legacyEcho, legacyWet, applySurround;
 let current = 0, token = 0, revision = 0, lastCycle = 0;
 let next = [];
 let voice, anchor = 0, startTime = 0, rate = 1, repeat = false, ended = false;
@@ -13,6 +13,49 @@ let wantsPlayback = false, announceStart = false, resuming;
 let voiceStartedAt = 0, lastClockAt = 0, lastClock = 0, missingSince = 0;
 let lastAudible = 0, repairs = 0, stableSince = 0;
 const waveform = new Float32Array(256);
+
+function createSurround(audio, source, output) {
+  const direct = audio.createGain();
+  const reflections = audio.createGain();
+  const lowPass = audio.createBiquadFilter();
+  const stereo = audio.createChannelSplitter(2);
+  const leftDelay = audio.createDelay(0.06);
+  const rightDelay = audio.createDelay(0.06);
+  const leftPan = audio.createStereoPanner();
+  const rightPan = audio.createStereoPanner();
+
+  lowPass.type = 'lowpass';
+  lowPass.frequency.value = 6500;
+  lowPass.Q.value = -3;
+  source.connect(direct).connect(output);
+  source.connect(lowPass).connect(stereo);
+  // Feed short, unequal reflections to opposite sides, including for mono tracks.
+  stereo.connect(leftDelay, 1).connect(leftPan).connect(reflections);
+  stereo.connect(rightDelay, 0).connect(rightPan).connect(reflections);
+  reflections.connect(output);
+
+  let previous;
+  return settings => {
+    const strength = settings?.enabled ? settings.strength : 0;
+    const width = settings?.width ?? 0.8;
+    const delay = (settings?.delayMs ?? 16) / 1000;
+    if (previous?.strength === strength && previous.width === width && previous.delay === delay) return;
+    const now = audio.currentTime;
+    const set = (param, value) => {
+      if (previous) param.setTargetAtTime(value, now, 0.02);
+      else param.value = value;
+    };
+
+    set(direct.gain, 1 - strength);
+    // At the center, both equal-power pan taps contribute to each channel.
+    set(reflections.gain, strength / Math.SQRT2);
+    set(leftPan.pan, -width);
+    set(rightPan.pan, width);
+    set(leftDelay.delayTime, delay);
+    set(rightDelay.delayTime, delay * 1.5 + 0.002);
+    previous = { strength, width, delay };
+  };
+}
 
 function initialize() {
   if (context) return;
@@ -41,9 +84,12 @@ function initialize() {
   legacyWet.gain.value = 0;
   input.connect(filter).connect(filtered).connect(pan);
   input.connect(bypass).connect(pan);
-  pan.connect(dry).connect(gain).connect(context.destination);
-  pan.connect(delay).connect(echo).connect(gain);
-  pan.connect(legacyEcho).connect(legacyWet).connect(gain);
+  const ambience = context.createGain();
+  pan.connect(dry).connect(ambience);
+  pan.connect(delay).connect(echo).connect(ambience);
+  pan.connect(legacyEcho).connect(legacyWet).connect(ambience);
+  applySurround = createSurround(context, ambience, gain);
+  gain.connect(context.destination);
   delay.connect(feedback).connect(delay);
   monitor = context.createChannelSplitter(2);
   leftMeter = context.createAnalyser();
@@ -79,6 +125,7 @@ function applyMix() {
   }
   echo.gain.setTargetAtTime(mix.legacyEcho ? 0 : echoLevel, now, 0.025);
   legacyWet.gain.setTargetAtTime(mix.legacyEcho ? echoLevel : 0, now, 0.025);
+  applySurround(mix.surround);
   if (rate !== mix.rate) {
     anchor = rawPosition();
     startTime = now;
